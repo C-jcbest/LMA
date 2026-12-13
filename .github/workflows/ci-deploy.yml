@@ -58,7 +58,7 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir frontend install --frozen-lockfile
       - name: Install browser
-        run: pnpm --dir frontend exec playwright install --with-deps --only-shell chromium
+        run: pnpm --dir frontend exec playwright install --only-shell chromium
       - name: Test frontend
         run: pnpm --dir frontend test
       - name: Test conversation lifecycle in browser
