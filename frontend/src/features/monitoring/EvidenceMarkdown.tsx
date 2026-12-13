@@ -114,11 +114,12 @@ export const EvidenceMarkdown: FC = () => {
 
   const preprocess = useCallback(
     (markdown: string) => insertEvidenceCards(markdown, {
+      isRunning,
       cardEvidenceIds: new Set(cardKey.split(',').filter(Boolean)),
       alreadyShown: new Set(alreadyShownKey.split(',').filter(Boolean)),
       includeStationMap,
     }),
-    [cardKey, alreadyShownKey, includeStationMap],
+    [cardKey, alreadyShownKey, includeStationMap, isRunning],
   );
 
   if (isFolded) {

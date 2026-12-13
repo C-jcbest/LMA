@@ -78,6 +78,7 @@ function splitBlocks(markdown: string): Block[] {
 }
 
 interface InsertOptions {
+  isRunning?: boolean;
   cardEvidenceIds: ReadonlySet<string>;
   alreadyShown: ReadonlySet<string>;
   includeStationMap: boolean;
@@ -98,9 +99,12 @@ export function insertEvidenceCards(markdown: string, options: InsertOptions): s
       }
     }
     const next = blocks[index + 1];
-    if (pendingCards.length > 0 && !next?.isContinuation) {
-      const besideTable = block.isTable || Boolean(next?.isTable);
-      output.push(...pendingCards.map((cardId) => cardMarker(cardId, besideTable)));
+    // 流式末段还可能接着表格或列表续行，等段落边界确定后再挂图。
+    if (next?.isTable || next?.isContinuation || (!next && options.isRunning)) {
+      return;
+    }
+    if (pendingCards.length > 0) {
+      output.push(...pendingCards.map((cardId) => cardMarker(cardId, block.isTable)));
       pendingCards = [];
     }
   });

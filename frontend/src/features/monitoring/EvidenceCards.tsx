@@ -34,6 +34,7 @@ import {
   seriesTitle,
 } from './timeline';
 import { ComputationResultView } from './tools/ComputationResultView';
+import { CommonPeriodChanges } from './tools/NumericalResultView';
 import { SiteEnvironmentResultView } from './tools/SiteEnvironmentResultView';
 import { WeatherEvidence } from './WeatherEvidence';
 
@@ -299,6 +300,13 @@ const StepCard: FC<{
   const envelope = step.envelope!;
   switch (envelope.kind) {
     case 'gnss_series': {
+      if (envelope.data.comparisons?.common_period) {
+        return (
+          <CardShell title={seriesTitle(envelope.data)} meta={seriesLabel(envelope.data)} onOpen={onOpen} defaultExpanded={defaultExpanded}>
+            <CommonPeriodChanges data={envelope.data} />
+          </CardShell>
+        );
+      }
       return (
         <CardShell title={seriesTitle(envelope.data)} meta={`${seriesLabel(envelope.data)}${displacementBasis(envelope.data) === 'fixed' ? '' : ' · 窗口内变化'}`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
           {station ? <SeriesChart station={station} envelope={envelope} viewKey={step.toolCallId} /> : null}
@@ -389,7 +397,6 @@ export const EvidenceCard: FC<{ cardId: string; besideTable: boolean }> = ({ car
     candidate.stationId === step.stationId && candidate.envelope?.kind === 'gnss_series'
     && (numbers.get(candidate.evidenceId ?? '') ?? Infinity) < (citationNumber ?? Infinity)
   ));
-  const isComputationBesideTable = besideTable && step.envelope?.kind === 'computation';
   const hasStationMap = stations.some((item) => Boolean(item.coordinates));
-  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierSeries && !isComputationBesideTable} />;
+  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierSeries && !besideTable} />;
 };

@@ -21,10 +21,20 @@ describe('正文依据卡片位置', () => {
       '近 14 天未见加速。[2](#evidence-Eshort)',
     ].join('\n\n');
     const blocks = insertEvidenceCards(markdown, options()).split('\n\n');
-    expect(blocks[1]).toBe(`[依据卡片](${CARD_HREF_PREFIX}Elong?beside-table)`);
+    expect(blocks[1]).toContain('| 时段 | 变化 |');
+    expect(blocks[2]).toBe(`[依据卡片](${CARD_HREF_PREFIX}Elong?beside-table)`);
     expect(blocks.at(-1)).toBe(card('Eshort'));
     expect(cardReferenceFromHref(`${CARD_HREF_PREFIX}Elong?beside-table`)).toEqual({ cardId: 'Elong', besideTable: true });
     expect(cardReferenceFromHref(`${CARD_HREF_PREFIX}Eshort`)).toEqual({ cardId: 'Eshort', besideTable: false });
+  });
+  it('流式引言不会抢先插图，表格结束后再显示相关依据', () => {
+    const intro = '观测结果 [1](#evidence-Elong)：';
+    const table = '| 项目 | 观测值 |\n| --- | --- |\n| 北向 | -5.0 |';
+    const streaming = options({ isRunning: true });
+    expect(insertEvidenceCards(intro, streaming)).toBe(intro);
+    const result = [intro, table].join('\n\n');
+    expect(insertEvidenceCards(result, streaming)).toBe(result);
+    expect(insertEvidenceCards(intro, options())).toBe([intro, card('Elong')].join('\n\n'));
   });
   it('卡片跟在第一次引用的段落后，再次引用只保留编号', () => {
     const markdown = [

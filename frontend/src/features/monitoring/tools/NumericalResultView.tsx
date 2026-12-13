@@ -62,6 +62,47 @@ const eventsOf = (features: Record<string, Feature>) =>
       : []
   ));
 
+export function CommonPeriodChanges({ data }: { data: GnssArtifactData }) {
+  const comparisons = data.comparisons;
+  const common = comparisons?.common_period;
+  const names = comparisons?.station_names;
+  if (!isRecord(common) || !isRecord(names)) {
+    return null;
+  }
+  const failures = isRecord(comparisons?.failures) ? comparisons.failures : {};
+  const axes = ['n', 'e', 'u'];
+  const rows = Object.entries(names).map(([id, name]) => {
+    const changes = axes.map((axis) => {
+      const stations = common[axis];
+      const feature = isRecord(stations) ? stations[id] : undefined;
+      if (!isRecord(feature) || typeof feature.count !== 'number' || feature.count < 2) {
+        return '—';
+      }
+      return formatSignedValue(feature.net_change_mm);
+    });
+    return (
+      <TableRow key={id}>
+        <TableHead scope="row" className="h-auto max-w-40 whitespace-normal wrap-anywhere py-2">
+          {String(name)}
+          {typeof failures[id] === 'string' && <span className="block text-xs text-muted-foreground">{failures[id]}</span>}
+        </TableHead>
+        {changes.map((value, index) => <TableCell key={axes[index]} className="text-end tabular-nums">{value}</TableCell>)}
+      </TableRow>
+    );
+  });
+  return (
+    <Table aria-label="共同观测时刻净变化（mm）">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="whitespace-normal">共同观测净变化 (mm)</TableHead>
+          {axes.map((axis) => <TableHead key={axis} className="text-end">{AXIS_NAMES[axis]}</TableHead>)}
+        </TableRow>
+      </TableHeader>
+      <TableBody>{rows}</TableBody>
+    </Table>
+  );
+}
+
 export function NumericalResultView({ data }: { data: GnssArtifactData }) {
   const features = (data.features ?? {}) as Record<string, Feature>;
   const comparisons = data.comparisons ?? {};

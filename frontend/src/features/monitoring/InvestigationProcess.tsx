@@ -188,6 +188,9 @@ const headlineOf = (steps: readonly InvestigationStep[], stationCount: number, i
   if (steps.some((step) => step.state === 'failed')) {
     return `查询记录 · ${finishedCount} 项已获取`;
   }
+  if (steps.some((step) => step.envelope?.kind === 'gnss_series' && step.envelope.data.comparisons?.common_period)) {
+    return `多测点对比 · ${finishedCount} 项查询`;
+  }
   return stationCount > 0
     ? `已调查 ${stationCount} 个测点 · ${steps.length} 项查询`
     : `已完成 ${steps.length} 项查询`;

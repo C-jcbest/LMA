@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { decodeToolArtifact } from '../src/features/monitoring/artifacts';
 import { GnssResultView } from '../src/features/monitoring/tools/GnssResultView';
-import { NumericalResultView } from '../src/features/monitoring/tools/NumericalResultView';
+import { CommonPeriodChanges, NumericalResultView } from '../src/features/monitoring/tools/NumericalResultView';
 import { StationResultView } from '../src/features/monitoring/tools/StationResultView';
 import { WeatherResultView } from '../src/features/monitoring/tools/WeatherResultView';
 import { ComputationResultView } from '../src/features/monitoring/tools/ComputationResultView';
@@ -52,6 +52,21 @@ const gnssData = (station_name: string, points: Array<Record<string, unknown>>) 
 });
 
 describe('会话关键路径集成回归', () => {
+  it('多站卡片按站点匹配共同观测，单点不能算作零变化', () => {
+    render(<CommonPeriodChanges data={{
+      ...gnssData('甲', []), station_uuid: 'a', points: [],
+      sampling: { mode: 'hourly', points_limit: 0 },
+      comparisons: {
+        station_names: { a: '甲', b: '乙' },
+        common_period: {
+          n: { b: { count: 3, net_change_mm: -2.6 }, a: { count: 3, net_change_mm: -5 } },
+          e: { b: { count: 1, net_change_mm: 0 } },
+        },
+      },
+    }} />);
+    expect(screen.getByRole('row', { name: /甲 -5.0 — —/ })).toBeVisible();
+    expect(screen.getByRole('row', { name: /乙 -2.6 — —/ })).toBeVisible();
+  });
   it('数值特征展示两窗口和共同覆盖，缺失速度不显示为零', () => {
     const feature = { count: 4, net_change_mm: 3, robust_slope_mm_day: null,
       begin_time: '2026-11-02 00:00:00', end_time: '2026-11-03 00:00:00',
