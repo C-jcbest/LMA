@@ -122,7 +122,6 @@ async def get_displacement(
         note = non_displacement_note(station.station_type)
         if note is not None:
             return note, None
-        series = await data.displacement(station, begin_time, end_time, sampling, sample_times)
         group_stations = [
             item for item in await data.stations()
             if item.group_uuid == station.group_uuid and item.station_uuid != station.station_uuid
@@ -137,10 +136,13 @@ async def get_displacement(
                 skipped_peers[other.station_uuid] = (other.station_name, "非移动站，无形变序列")
                 continue
             others.append(other)
-        outcomes = await asyncio.gather(
-            *(data.displacement(other, begin_time, end_time, sampling, series.sample_times) for other in others),
+        # 对比站与主站取数互不依赖，共享数据层的并发上限。
+        series, *outcomes = await asyncio.gather(
+            *(data.displacement(item, begin_time, end_time, sampling, sample_times) for item in [station, *others]),
             return_exceptions=True,
         )
+        if isinstance(series, BaseException):
+            raise series
 
     features = window_features(series.observations, station, begin_time, end_time, series.cadence_hours)
     comparisons = {}

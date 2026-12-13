@@ -18,7 +18,10 @@ interface SummaryProps {
   screened?: number;
   attention?: number;
   judged?: number;
-  status?: 'running' | 'done' | 'error' | 'cancelled';
+  skipped?: number;
+  vision_failed?: number;
+  visual_only?: number;
+  status?: 'running' | 'done' | 'error' | 'cancelled' | 'unsaved';
   vision_enabled?: boolean;
   elapsed_seconds?: number;
   common_mode_checked?: boolean;
@@ -38,6 +41,7 @@ interface QualityNote {
 
 interface VisionProps {
   status: 'skipped' | 'unavailable' | 'running' | 'done' | 'error';
+  additional?: boolean;
   shape?: string;
   summary?: string;
   data_quality?: '正常' | '可疑';
@@ -92,15 +96,17 @@ export const InspectionSummaryPart: FC<DataMessagePartProps<SummaryProps>> = ({ 
   const screened = data.screened ?? 0;
   const attention = data.attention ?? 0;
   const judged = data.judged ?? 0;
-  const totalSteps = total + (data.vision_enabled ? attention : 0);
-  const completedSteps = screened + (data.vision_enabled ? judged : 0);
-  const progressValue = data.status === 'done'
-    ? 100
-    : totalSteps > 0 ? Math.min(100, (completedSteps / totalSteps) * 100) : 0;
+  const skipped = data.skipped ?? 0;
+  const failed = data.vision_failed ?? 0;
+  const totalSteps = data.vision_enabled ? total * 2 : total;
+  const completedSteps = screened + judged + failed + skipped;
+  const progressValue = totalSteps > 0 ? Math.min(100, completedSteps / totalSteps * 100) : 0;
 
   let statusText = <span className="text-shimmer">巡检中</span>;
   if (data.status === 'done') {
     statusText = <span>完成 · 用时 {data.elapsed_seconds ?? 0} 秒</span>;
+  } else if (data.status === 'unsaved') {
+    statusText = <span className="text-destructive">结果未同步至今日页</span>;
   } else if (data.status === 'cancelled') {
     statusText = <span>已停止 · 已显示的结果保留</span>;
   } else if (data.status === 'error') {
@@ -117,9 +123,12 @@ export const InspectionSummaryPart: FC<DataMessagePartProps<SummaryProps>> = ({ 
         已初筛 {screened} / {total}
         <span className="mx-2">·</span>
         <span className={cn(attention > 0 && 'text-status-attention')}>建议调查 {attention}</span>
-        {data.vision_enabled && attention > 0 && (
-          <><span className="mx-2">·</span>视觉初判 {judged} / {attention}</>
+        {data.vision_enabled && (
+          <><span className="mx-2">·</span>视觉初判 {judged} / {total - skipped}</>
         )}
+        {skipped > 0 && <span> · 无观测 {skipped}</span>}
+        {failed > 0 && <span className="text-destructive"> · 判读失败 {failed}</span>}
+        {!!data.visual_only && <span className="font-medium text-foreground"> · 视觉补充线索 {data.visual_only}</span>}
       </p>
       {data.vision_enabled === false && (
         <p className="mt-1 text-xs text-muted-foreground">未配置视觉模型，只显示初筛结果。</p>
@@ -148,7 +157,9 @@ const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
   return (
     <div className="mt-2 rounded-md bg-muted/60 px-3 py-2 animate-in fade-in duration-200">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">视觉初判 · {vision.shape}</span>
+        <span className={cn('font-medium text-foreground', vision.additional && 'text-status-attention')}>
+          {vision.additional ? '视觉补充线索' : '视觉初判'} · {vision.shape}
+        </span>
         <span>把握 {vision.confidence}</span>
         {vision.data_quality === '可疑' && <span className="text-status-attention">数据可疑</span>}
       </p>
@@ -177,7 +188,7 @@ const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
               >
                 <img
                   src={vision.image}
-                  alt="交给视觉模型的 90 天位移图"
+                  alt="视觉模型判读的位移曲线"
                   className="mt-1 w-full rounded-md border dark:invert-[0.91] dark:hue-rotate-180"
                 />
               </motion.div>

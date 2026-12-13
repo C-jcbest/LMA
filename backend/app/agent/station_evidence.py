@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from langchain_core.messages import BaseMessage, ToolMessage
 
 from app.agent.message_context import evidence_id, is_evidence
+from app.observations import AXES, finite_number
 
 
 @dataclass
@@ -12,7 +13,26 @@ class StationEvidence:
     station_name: str
     evidence_ids: list[str] = field(default_factory=list)
     displacement_windows: list[tuple[str, str]] = field(default_factory=list)
-    failed: bool = False
+    displacement_series: list[list[dict]] = field(default_factory=list)
+
+    def add_series(self, data: dict, points: list[dict]) -> None:
+        if points:
+            self.displacement_windows.append((data["begin_time"], data["end_time"]))
+            self.displacement_series.append(points)
+
+    def has_change_samples(self, begin: str, end: str) -> bool:
+        """同一分量至少两个不同时刻，重复取得的快照不算新样本。"""
+        first_times = {}
+        for points in self.displacement_series:
+            for point in points:
+                time = point["time"]
+                if not begin <= time <= end:
+                    continue
+                for axis in AXES:
+                    if finite_number(point.get(axis)) is not None:
+                        if first_times.setdefault(axis, time) != time:
+                            return True
+        return False
 
 
 def evidence_by_station(messages: list[BaseMessage]) -> dict[str, StationEvidence]:
@@ -36,21 +56,21 @@ def evidence_by_station(messages: list[BaseMessage]) -> dict[str, StationEvidenc
             if item is None:
                 continue
             item.evidence_ids.append(identifier)
-            if succeeded and data.get("points"):
-                item.displacement_windows.append((data["begin_time"], data["end_time"]))
+            if succeeded:
+                item.add_series(data, data.get("points", []))
             comparisons = data.get("comparisons", {})
             for other_uuid, other_name in comparisons.get("station_names", {}).items():
                 if other_uuid == data.get("station_uuid") or other_uuid in comparisons.get("failures", {}):
                     continue
                 other = entry(other_uuid, other_name)
-                other.evidence_ids.append(identifier)
-                if succeeded and comparisons.get("snapshots", {}).get(other_uuid):
-                    other.displacement_windows.append((data["begin_time"], data["end_time"]))
+                if other is not None:
+                    other.evidence_ids.append(identifier)
+                    if succeeded:
+                        other.add_series(data, comparisons.get("snapshots", {}).get(other_uuid, []))
         elif kind == "acquisition_failure":
             item = entry(data.get("station_uuid"), data.get("station_name"))
             if item is not None:
                 item.evidence_ids.append(identifier)
-                item.failed = True
         elif kind == "weather":
             location = data.get("location", {})
             item = entry(location.get("station_uuid"), location.get("station_name"))

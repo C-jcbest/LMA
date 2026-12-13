@@ -186,7 +186,7 @@
 }
 .today {
   container-type: inline-size;
-  padding-top: clamp(8px, 5vh, 48px);
+  padding-top: clamp(8px, 2vh, 24px);
 }
 .today-row,
 .station-row,
@@ -200,7 +200,19 @@
 .today-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }
+.today-columns {
+  display: none;
+}
+.today-trend-label {
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
 .today-row-trend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
   grid-column: 1 / -1;
   order: 3;
 }
@@ -230,6 +242,14 @@
   .today-row {
     grid-template-columns: minmax(0, 1fr) 180px 104px;
   }
+  .today-columns {
+    display: grid;
+    padding-block: 10px;
+  }
+  .today-trend-label,
+  .today-change-period {
+    display: none;
+  }
   .today-row-trend {
     grid-column: auto;
     order: 0;
@@ -240,7 +260,7 @@
 }
 @container (min-width: 640px) {
   .station-row {
-    grid-template-columns: minmax(12rem, 1.4fr) 120px minmax(0, 1.3fr) 88px;
+    grid-template-columns: minmax(12rem, 1.4fr) 120px minmax(0, 1.3fr) 108px;
   }
   .station-row-trend,
   .station-row-note {

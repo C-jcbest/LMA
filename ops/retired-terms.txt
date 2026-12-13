@@ -36,3 +36,6 @@ terrain3d  # 2026-11-27 删除 JSAPI 2.0 伪 3D 地形开关
 createMapPopup  # 2026-11-27 改为 React 地图内嵌详情卡片 MapStationSheet
 map-station-popup  # 2026-11-27 随原生 InfoWindow 弹窗 DOM 样式删除
 原型巡检  # 2026-11-27 按范围巡检与日常巡检统一，不再称原型巡检
+lab_label  # 由 lab_summary 同时读取巡检标题和终态
+_display_range  # 视觉曲线以中位线与差分噪声确定显示范围
+_percentile  # 移除视觉曲线分位数裁切

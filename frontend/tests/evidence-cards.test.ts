@@ -64,13 +64,13 @@ describe('正文依据卡片位置', () => {
     expect(result).toContain('```\n[1](#evidence-Elong)\n\n仍在代码块\n```');
   });
 
-  it('测点地图放在标题后的第一段正文之后', () => {
+  it('地图入口不打断正文', () => {
     const markdown = '## 调查结论\n\nK3-07 需要人工复核。\n\n## 一、数据现象';
     expect(insertEvidenceCards(markdown, options({ includeStationMap: true })).split('\n\n')).toEqual([
       '## 调查结论',
       'K3-07 需要人工复核。',
-      card(STATION_MAP_CARD),
       '## 一、数据现象',
+      card(STATION_MAP_CARD),
     ]);
   });
 });

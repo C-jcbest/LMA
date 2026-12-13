@@ -221,6 +221,20 @@ class InspectionApiTests(unittest.TestCase):
         self.assertEqual(record["reason"], "下一步看什么？")
         self.assertFalse(any(row["session_id"] == session_id for row in self.client.get("/sessions/conclusions").json()))
 
+    def test_recheck_does_not_redate_other_stations(self):
+        original = self.inspect()
+        storage = self.client.app.state.storage
+        from app.inspection.screening import ScreeningResult
+
+        update = ScreeningResult("建议调查", ["本次复查"])
+        self.client.portal.call(storage.upsert_scoped_inspection_results, [(station("测试点 A"), update)], "station")
+        latest = self.client.get("/inspections/latest").json()
+        self.assertEqual(original["inspection"]["finished_at"], latest["inspection"]["finished_at"])
+        rows = self.by_name(latest)
+        self.assertIsNone(rows["测试点 B"]["rechecked_at"])
+        self.assertGreater(rows["测试点 A"]["rechecked_at"], original["inspection"]["finished_at"])
+        self.assertEqual(rows["测试点 A"]["reasons"], ["本次复查"])
+
     def test_inspection_flags_change_and_compares_with_previous_run(self):
         first = self.by_name(self.inspect())
         self.assertNotIn("基准站 R", first)

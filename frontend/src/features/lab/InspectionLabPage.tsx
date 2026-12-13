@@ -196,7 +196,7 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
       {!compact && (
         <div className="mb-5">
           <h1 className="text-2xl font-semibold tracking-tight">按范围巡检</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">按全部、分组或单站执行初筛与曲线初判，完成后同步更新今日概览与测点列表。</p>
+          <p className="mt-1.5 text-sm text-muted-foreground">配置视觉模型后，每个有观测的测点单独判读一次。</p>
         </div>
       )}
 
@@ -264,7 +264,7 @@ export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boo
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
         <SheetHeader className="border-b px-5 py-4 sm:px-6">
           <SheetTitle>按范围巡检</SheetTitle>
-          <SheetDescription>按全部、分组或单站执行逐站初筛与曲线初判，结果会同步更新到今日概览与测点列表。</SheetDescription>
+          <SheetDescription>配置视觉模型后，每个有观测的测点单独判读一次。数值初筛同步到今日与测点列表。</SheetDescription>
         </SheetHeader>
         <AuiProvider extends={null} config={AuiConfig({})}>
           <LabRuntimeProvider client={client}>

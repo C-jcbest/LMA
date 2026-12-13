@@ -53,12 +53,12 @@ SERIES = {
 }
 
 
-async def run_lab(scope, *, vision=True):
-    graph = build_lab_graph(lambda: LabPlatform(STATIONS, SERIES), InMemorySaver())
+async def run_lab(scope, *, vision=True, storage=None):
+    graph = build_lab_graph(lambda: LabPlatform(STATIONS, SERIES), InMemorySaver(), storage)
     config = {"configurable": {"thread_id": "lab-test"}}
     verdict = VisionVerdict(shape="台阶", summary="中段出现一次台阶后保持", data_quality="正常", confidence="中")
     events = []
-    with patch("app.inspection.runner.business_now", return_value=NOW), \
+    with patch("app.inspection.lab.business_now", return_value=NOW), \
             patch("app.inspection.lab.vision_configured", return_value=vision), \
             patch("app.inspection.lab.render_displacement_chart", return_value=b"png"), \
             patch("app.inspection.lab.judge_chart", AsyncMock(return_value=verdict)) as judge:
@@ -88,13 +88,28 @@ class InspectionLabTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rows["台阶点"]["triggers"])
         self.assertEqual(rows["台阶点"]["vision"]["summary"], "中段出现一次台阶后保持")
         self.assertTrue(rows["台阶点"]["vision"]["image"].startswith("data:image/png;base64,"))
-        self.assertEqual(rows["平稳点"]["vision"], {"status": "skipped"})
-        judge.assert_awaited_once()
+        self.assertTrue(rows["平稳点"]["vision"]["additional"])
+        self.assertEqual(rows["平稳点"]["screening"], "未见明显变化")
+        self.assertEqual(judge.await_count, 2)
+        for request in judge.await_args_list:
+            self.assertEqual(request.args, (b"png",))
 
         summary = next(iter(latest_props(state, SUMMARY_COMPONENT).values()))
         self.assertEqual((summary["label"], summary["total"], summary["attention"], summary["status"]),
                          ("一号坡 分组", 2, 1, "done"))
         self.assertIn("1 个建议调查", state["messages"][-1].content)
+        self.assertEqual(summary["visual_only"], 1)
+        self.assertEqual(summary["judged"], 2)
+
+    async def test_write_failure_keeps_rows_but_does_not_claim_success(self):
+        storage = AsyncMock()
+        storage.upsert_scoped_inspection_results.side_effect = RuntimeError("database unavailable")
+        _, state, _ = await run_lab({"kind": "station", "station_uuid": "b"}, storage=storage)
+        summary = next(iter(latest_props(state, SUMMARY_COMPONENT).values()))
+        self.assertEqual(summary["status"], "unsaved")
+        self.assertIn("未能同步", state["messages"][-1].content)
+        row = next(iter(latest_props(state, ROW_COMPONENT).values()))
+        self.assertEqual(row["vision"]["shape"], "台阶")
 
     async def test_without_vision_model_attention_rows_say_unavailable(self):
         _, state, judge = await run_lab({"kind": "station", "station_uuid": "a"}, vision=False)

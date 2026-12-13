@@ -85,10 +85,13 @@ async def record_conclusions(
         end = _business_time(station.end_time)
         if begin >= end:
             raise ToolInputError("结论时间窗必须正向")
-        if station.status in _DATA_BACKED_STATUSES and not _covered(begin, end, found.displacement_windows):
+        if station.status in _DATA_BACKED_STATUSES and (
+            not _covered(begin, end, found.displacement_windows)
+            or not found.has_change_samples(begin.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT))
+        ):
             raise ToolInputError(
                 f"{found.station_name} 的状态“{station.status}”需要覆盖结论窗口的位移数据；"
-                "请按实际取得数据的窗口登记，或补充取数，数据不够时登记为数据不足"
+                "窗口内同一方向至少需要两个不同时刻的有效观测；请核对范围或补查，数据不够时登记为数据不足"
             )
         recorded.append({
             "station_uuid": identifier,

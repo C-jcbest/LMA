@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { createLmaClient, getStoredApiUrl, UNAUTHORIZED_EVENT } from '@/services/api';
-import { AssistantProvider } from './app/providers/AssistantProvider';
-import { AppLayout } from './app/AppLayout';
 import { ThemeProvider } from './app/providers/ThemeProvider';
 import { LoginPage } from './features/auth/LoginPage';
 import { ServiceSettingsDialog } from './features/settings/ServiceSettingsDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { SessionUndoProvider } from './components/ui/motion-primitives';
 import { TooltipProvider } from './components/ui/tooltip';
+
+const Workspace = React.lazy(() => import('./app/Workspace'));
 
 type AccessState =
   | { kind: 'checking' }
@@ -83,14 +82,14 @@ export const App: React.FC = () => {
     <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={300} skipDelayDuration={120}>
         <ErrorBoundary fallbackTitle="会话界面加载异常" level="window">
-          <AssistantProvider key={apiUrl} client={client}>
-            <SessionUndoProvider>
-              <AppLayout
-                onOpenSettings={import.meta.env.DEV ? () => setIsConfigOpen(true) : undefined}
-                onLogout={access.authEnabled ? logout : undefined}
-              />
-            </SessionUndoProvider>
-          </AssistantProvider>
+          <React.Suspense fallback={<div role="status" aria-label="载入工作区" className="h-dvh bg-background" />}>
+            <Workspace
+              key={apiUrl}
+              client={client}
+              onOpenSettings={import.meta.env.DEV ? () => setIsConfigOpen(true) : undefined}
+              onLogout={access.authEnabled ? logout : undefined}
+            />
+          </React.Suspense>
 
           {import.meta.env.DEV && (
             <ServiceSettingsDialog

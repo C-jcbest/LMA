@@ -2,7 +2,7 @@
 
 一次巡检是一条 LangGraph 线程。announce 节点先写入一条助手消息，inspect 节点把汇总卡片和每个测点的行
 用 push_ui_message 挂到这条消息上：先推出全部待巡检测点，初筛完成一站就合并更新一站，
-建议调查的测点按触发窗口交由视觉模型初判。完成后同步更新正式巡检表，刷新或重连后可恢复。
+对有数据的测点独立进行视觉初判。数值结果同步到正式巡检表，视觉结果随本次巡检保存。
 """
 
 import asyncio
@@ -20,6 +20,7 @@ from langgraph.graph.ui import AnyUIMessage, push_ui_message, ui_message_reducer
 
 from app.beidou.client import BeidouClient
 from app.beidou.schemas import Station
+from app.business_time import business_now
 from app.inspection.runner import screen_with_points
 from app.inspection.screening import ScreeningResult, apply_group_checks
 from app.inspection.vision import judge_chart, render_displacement_chart, vision_configured
@@ -118,23 +119,24 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
                     push_row(station, station_uuid=station.station_uuid, station_name=station.station_name,
                              group_name=station.group_name, status="pending")
 
-                counts = {"screened": 0, "attention": 0, "judged": 0}
+                now = business_now().replace(tzinfo=None)
+                counts = {"screened": 0, "attention": 0, "judged": 0, "skipped": 0, "vision_failed": 0, "visual_only": 0}
                 upstream = asyncio.Semaphore(_UPSTREAM_CONCURRENCY)
                 vision_slots = asyncio.Semaphore(_VISION_CONCURRENCY)
 
                 async def handle(station: Station) -> None:
-                    result, long_points, recent_points = await screen_with_points(client, station, upstream)
+                    result, long_points, recent_points = await screen_with_points(client, station, upstream, now)
                     results[station.station_uuid] = result
                     needs_look = result.screening == "建议调查"
                     counts["screened"] += 1
                     counts["attention"] += int(needs_look)
-                    triggers = [finding for finding in result.findings if finding.role == "trigger"]
-                    use_recent = bool(triggers) and all(finding.window == "recent" for finding in triggers) and bool(recent_points)
-                    chart_points = recent_points if use_recent else long_points
-                    chart_window: Literal["long", "recent"] = "recent" if use_recent else "long"
-                    vision_status = "skipped"
-                    if needs_look:
-                        vision_status = "running" if has_vision and chart_points else "unavailable"
+                    if not has_vision:
+                        vision_status = "unavailable"
+                    elif not result.metrics.get("last_observed_at"):
+                        vision_status = "skipped"
+                        counts["skipped"] += 1
+                    else:
+                        vision_status = "running"
                     push_row(station, status="screened", screening=result.screening, change=_largest_change(result),
                              trend=result.trend, vision={"status": vision_status}, **_row_findings(result))
                     push_summary(screened=counts["screened"], attention=counts["attention"])
@@ -142,20 +144,21 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
                         return
                     async with vision_slots:
                         try:
-                            png = await asyncio.to_thread(
-                                render_displacement_chart, chart_points, station.station_name, window=chart_window,
-                            )
-                            verdict = await judge_chart(png, station.station_name, result.reasons[:8])
+                            png = await asyncio.to_thread(render_displacement_chart, long_points, recent_points, now)
+                            verdict = await judge_chart(png)
+                            additional = not needs_look and verdict.shape in {"缓慢同向", "台阶", "加速"}
+                            counts["judged"] += 1
+                            counts["visual_only"] += int(additional)
                             vision = {
-                                "status": "done", **verdict.model_dump(),
+                                "status": "done", **verdict.model_dump(), "additional": additional,
                                 "image": f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}",
                             }
                         except Exception:
-                            logger.warning("inspection vision failed: %s", station.station_uuid, exc_info=True)
+                            logger.exception("vision review failed for station %s", station.station_uuid)
+                            counts["vision_failed"] += 1
                             vision = {"status": "error"}
-                    counts["judged"] += 1
                     push_row(station, vision=vision)
-                    push_summary(judged=counts["judged"])
+                    push_summary(**counts)
 
                 await asyncio.gather(*(handle(station) for station in stations))
         except asyncio.CancelledError:
@@ -182,7 +185,9 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
                 screened_pairs = [(station, results[station.station_uuid]) for station in stations if station.station_uuid in results]
                 await storage.upsert_scoped_inspection_results(screened_pairs, scope.get("kind") or "all")
             except Exception:
-                logger.warning("failed to persist scoped inspection into today table", exc_info=True)
+                logger.exception("failed to persist scoped inspection into today table")
+                push_summary(status="unsaved")
+                return {"messages": [AIMessage(id=message.id, content="已完成判读，但未能同步到今日页。")]}
 
         elapsed = round(time.monotonic() - started)
         push_summary(status="done", elapsed_seconds=elapsed, common_mode_checked=scope.get("kind") != "station")

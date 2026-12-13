@@ -1,15 +1,13 @@
-"""巡检原型的视觉初判：把 90 天每日位移画成图，交给视觉模型说一句形态判断。
-
-数值以初筛为准；视觉模型只回答“图形看起来像什么”，结果标注为初判，不改变初筛状态。
-"""
+"""范围巡检的视觉初判：同图对照长期和近期，独立于数值初筛。"""
 
 import base64
-import json
-from datetime import datetime
+import math
+from datetime import datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from statistics import median
+from threading import Lock
 from typing import Literal, Sequence
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -19,17 +17,13 @@ from app.agent.models import create_chat_model
 from app.beidou.schemas import GnssDataPoint
 from app.business_time import TIME_FORMAT
 from app.config import get_settings
-from app.observations import finite_number
+from app.observations import normalize_observations, sampling_calendar
 
 VISION_PROMPT = (Path(__file__).parents[1] / "agent" / "prompts" / "inspection_vision.md").read_text(encoding="utf-8")
 
-_AXES = (("n", "N (mm)"), ("e", "E (mm)"), ("u", "U (mm)"))
-_MILLIMETERS_PER_METER = 1000.0
-_LOW_PERCENTILE = 0.02
-_HIGH_PERCENTILE = 0.98
-_MIN_HALF_RANGE_MM = 2.0
-_GAP_DAYS = 1.5
+_AXES = (("n", "#2563eb"), ("e", "#06846b"), ("u", "#c76117"))
 _VISION_TIMEOUT_SECONDS = 90
+_PLOT_LOCK = Lock()
 
 
 class VisionVerdict(BaseModel):
@@ -62,75 +56,78 @@ def _vision_model():
     )
 
 
-def _percentile(sorted_values: Sequence[float], fraction: float) -> float:
-    index = min(len(sorted_values) - 1, max(0, round(fraction * (len(sorted_values) - 1))))
-    return sorted_values[index]
+def _plot_component(panel, moments, values, color, radius):
+    import pandas as pd
+
+    first = next((value for value in values if value is not None), None)
+    if first is None:
+        panel.text(0.5, 0.5, "no data", transform=panel.transAxes, ha="center")
+        return
+    raw = (pd.Series(values, dtype=float) - first) * 1000
+    # 不让滤波跨过缺口，也不把离群值压到主曲线上。
+    segments = raw.isna().cumsum()
+    smooth = raw.groupby(segments).transform(
+        lambda group: group.rolling(2 * radius + 1, center=True, min_periods=1).median()
+    ).where(raw.notna())
+    differences = raw.diff().dropna()
+    noise = 0.0
+    if not differences.empty:
+        noise = 1.4826 * (differences - differences.median()).abs().median() / math.sqrt(2)
+    low, high = smooth.min(), smooth.max()
+    middle = (low + high) / 2
+    span = max(high - low + 8 * noise, 12 * noise, 6.0)
+    bottom, top = middle - span / 2, middle + span / 2
+    panel.set_ylim(bottom, top)
+    panel.plot(moments, raw, color=color, lw=0.7, alpha=0.5, marker=".", markersize=3)
+    panel.plot(moments, smooth, color=color, lw=1.8)
+    for boundary, marker, mask in ((top, "^", raw > top), (bottom, "v", raw < bottom)):
+        clipped = [moments[index] for index in raw.index[mask]]
+        if clipped:
+            panel.scatter(clipped, [boundary] * len(clipped), marker=marker, color="#c83232", clip_on=False)
 
 
-def _display_range(values: Sequence[float]) -> tuple[float, float]:
-    ordered = sorted(values)
-    low = _percentile(ordered, _LOW_PERCENTILE)
-    high = _percentile(ordered, _HIGH_PERCENTILE)
-    center = median(ordered)
-    half_range = max((high - low) / 2 * 1.3, _MIN_HALF_RANGE_MM)
-    middle = (high + low) / 2 if high > low else center
-    return middle - half_range, middle + half_range
+def _plot_window(axes, points, now, *, days, daily):
+    from matplotlib.dates import DateFormatter
+    from matplotlib.ticker import MaxNLocator
+
+    begin = (now - timedelta(days=days)).strftime(TIME_FORMAT)
+    end = now.strftime(TIME_FORMAT)
+    calendar = sampling_calendar(begin, end, sample_times=["15:00"] if daily else None)
+    normalized, _ = normalize_observations(points, begin, end)
+    by_time = {point.data_time: point for point in normalized}
+    moments = [datetime.strptime(time, TIME_FORMAT) for time in calendar]
+    axes[0].set_title("90 days / daily 15:00" if daily else "7 days / hourly")
+    for panel, (axis, color) in zip(axes, _AXES):
+        values = [getattr(by_time.get(time), axis, None) for time in calendar]
+        panel.set_ylabel(f"{axis.upper()} (mm)")
+        panel.set_xlim(moments[0], moments[-1])
+        panel.grid(alpha=0.22)
+        _plot_component(panel, moments, values, color, radius=8 if daily else 3)
+    axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+    axes[-1].xaxis.set_major_formatter(DateFormatter("%m-%d"))
 
 
 def render_displacement_chart(
-    points: Sequence[GnssDataPoint],
-    station_name: str,
-    *,
-    window: Literal["long", "recent"] = "long",
+    long_points: Sequence[GnssDataPoint], recent_points: Sequence[GnssDataPoint], now: datetime,
 ) -> bytes:
-    """三栏位移图（PNG）。标题和坐标轴只用 ASCII，服务器没有中文字体时也不会乱码。"""
-    import matplotlib
+    from matplotlib.figure import Figure
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    times = [datetime.strptime(point.data_time, TIME_FORMAT) for point in points]
-    figure, axes = plt.subplots(3, 1, figsize=(9, 6), sharex=True)
-    safe_name = "".join(ch for ch in station_name if 32 <= ord(ch) < 127).strip() or "Station"
-    window_title = "Hourly displacement, last 7 days" if window == "recent" else "Daily displacement, last 90 days"
-    gap_threshold_seconds = 3 * 3600 if window == "recent" else _GAP_DAYS * 86400
-    figure.suptitle(f"{window_title} - {safe_name}", fontsize=11)
-    for axis, (key, label) in zip(axes, _AXES):
-        raw = [finite_number(getattr(point, key)) for point in points]
-        first = next((value for value in raw if value is not None), None)
-        axis.set_ylabel(label, fontsize=9)
-        axis.grid(True, alpha=0.3)
-        if first is None:
-            axis.text(0.5, 0.5, "no data", transform=axis.transAxes, ha="center", va="center")
-            continue
-        series = [(time, (value - first) * _MILLIMETERS_PER_METER) for time, value in zip(times, raw) if value is not None]
-        low, high = _display_range([value for _, value in series])
-        axis.plot([time for time, _ in series], [min(max(value, low), high) for _, value in series],
-                  linewidth=1.1, color="#2563eb")
-        above = [(time, high) for time, value in series if value > high]
-        below = [(time, low) for time, value in series if value < low]
-        if above:
-            axis.scatter(*zip(*above), marker="^", color="#dc2626", s=18, zorder=3)
-        if below:
-            axis.scatter(*zip(*below), marker="v", color="#dc2626", s=18, zorder=3)
-        for (start, _), (end, _) in zip(series, series[1:]):
-            if (end - start).total_seconds() > gap_threshold_seconds:
-                axis.axvspan(start, end, color="#f59e0b", alpha=0.18, linewidth=0)
-        axis.set_ylim(low, high)
-    figure.autofmt_xdate()
-    figure.tight_layout(rect=(0, 0, 1, 0.96))
-    buffer = BytesIO()
-    figure.savefig(buffer, format="png", dpi=80)
-    plt.close(figure)
-    return buffer.getvalue()
+    # Matplotlib 的字体与布局缓存由进程共享。模型请求不持有绘图锁。
+    with _PLOT_LOCK:
+        figure = Figure(figsize=(12, 6), dpi=100, layout="constrained")
+        panels = figure.subplots(3, 2, sharex="col")
+        _plot_window(panels[:, 0], long_points, now, days=90, daily=True)
+        _plot_window(panels[:, 1], recent_points, now, days=7, daily=False)
+        buffer = BytesIO()
+        figure.savefig(buffer, format="png")
+        return buffer.getvalue()
 
 
-async def judge_chart(png: bytes, station_name: str, findings: Sequence[str]) -> VisionVerdict:
-    """调用视觉模型；失败直接抛出，由调用方把这一站标为“初判失败”，不影响其他测点。"""
-    facts = {"station": station_name, "screening_findings": list(findings)}
+async def judge_chart(png: bytes) -> VisionVerdict:
+    """不提供站名和初筛标签，避免模型从文字猜测曲线形态。"""
     image_url = f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
     content = [
-        {"type": "text", "text": json.dumps(facts, ensure_ascii=False)},
+        {"type": "text", "text": "请判读这张 GNSS 位移图。"},
         {"type": "image_url", "image_url": {"url": image_url}},
     ]
     structured = _vision_model().with_structured_output(VisionVerdict, method="json_mode")

@@ -55,7 +55,7 @@
 - 依据种类：gnss_series、weather、site_environment、computation、station_list、acquisition_failure；conclusions 是留档，不可引用。依据编号由 tool_call_id 确定性派生（`E` + 6 位），只在模型调用边界附加，不写入 checkpoint 正文。
 - 位移 artifact 只保存清洗后的观测点（`points`）一份；对比站的观测与固定参考放在 `comparisons.snapshots`、`comparisons.references`，不重复保存主站。特征中不逐方向保存有效时刻列表，可由 points 复原。
 - SSE 运行期间只实时转发消息事件，完整图状态（含全部依据）只在本轮结束和接回时各发送一次。
-- 结论登记只校验可确定的条件（测点有依据、数据型状态有覆盖窗口的位移数据）。登记成功且同一回复已有正文时由 LmaMiddleware `jump_to: end` 结束本轮，没有正文则回到模型补写。
+- 结论登记只校验可确定的条件（测点有依据、数据型状态有覆盖窗口的位移数据且窗内同一分量至少有两个不同的有效观测时刻）。登记成功且同一回复已有正文时由 LmaMiddleware `jump_to: end` 结束本轮，没有正文则回到模型补写。
 - 对外消息统一经过 [messages.py](../backend/app/server/messages.py) 按白名单输出；checkpoint 内保留多轮工具协议需要的推理字段。
 
 ## 上下文与预算
@@ -77,13 +77,13 @@
 - 批量巡检在单 worker 内以 asyncio 任务运行，规则集中在 [screening.py](../backend/app/inspection/screening.py)，不调用模型；初筛只给调查优先级，不是结论或预警。
 - 问题推荐（`POST /suggestions`）只读最近成功巡检与未归档登记结论的有界摘要，最多一次非思考模型调用，不重新取数；按摘要内容与北京时间日期缓存，失败不缓存。推荐和标题的提示词分别在 prompts 目录的 suggestions.md、title.md。
 - 巡检中单个测点的意外异常（如平台返回无法解析的数据）只让该测点记为“暂无法分析”，不使整次巡检作废。
-- 初筛结果除 reasons 句子外带结构化 findings（类型、调查理由或数据质量、方向、窗口、幅度），与巡检结果一起存入 `lma_inspection_stations.findings`；今日页、测点列表和测点页按 findings 显示短标签，reasons 只供问题推荐和没有结构化线索的“暂无法分析”说明。
-- 按范围巡检是生成式 UI：[lab.py](../backend/app/inspection/lab.py) 的 LangGraph 图先写入一条助手消息，再用官方 `push_ui_message` 把汇总卡片和测点行挂到这条消息上，逐站合并更新；SSE 转发 `custom` 事件，前端以独立的 assistant-ui LangGraph Runtime 把组件变成 data part 渲染。组件存于图状态 `ui`，刷新或重连时从 checkpoint 与 Run 缓存恢复，完成后把本次初筛结果同步写回 `lma_inspections` / `lma_inspection_stations` 供今日页与测点列表展示；同一时间只跑一次，支持随时取消。视觉初判（[vision.py](../backend/app/inspection/vision.py)）在服务端按触发窗口（仅近期触发时绘近 7 天小时曲线，否则绘 90 天曲线）用 matplotlib 出图，调用 VISION_* 配置的模型，断开流式回调，只推送解析后的结果；未配置时只显示初筛。
+- 初筛结果除 reasons 句子外带结构化 findings（类型、调查理由或数据质量、方向、窗口、幅度），与巡检结果一起存入 `lma_inspection_stations.findings`；今日页、测点列表和测点页按 findings 显示短标签，reasons 只供问题推荐和没有结构化线索的“暂无法分析”说明。 单站、分组在最新批次上复查时只更新对应行的 `rechecked_at`，不改批次完成时间；推荐、以往结论查询与跟进状态使用测点实际复查时间。
+- 按范围巡检是生成式 UI：[lab.py](../backend/app/inspection/lab.py) 的 LangGraph 图先写入一条助手消息，再用官方 `push_ui_message` 把汇总卡片和测点行挂到这条消息上，逐站合并更新；SSE 转发 `custom` 事件，前端以独立的 assistant-ui LangGraph Runtime 把组件变成 data part 渲染。组件存于图状态 `ui`，刷新或重连时从 checkpoint 与 Run 缓存恢复，完成后把本次初筛结果同步写回 `lma_inspections` / `lma_inspection_stations` 供今日页与测点列表展示；同一时间只跑一次，支持随时取消。视觉初判（[vision.py](../backend/app/inspection/vision.py)）在服务器上用同一截止时间绘制日、小时双窗图，每个有观测的测点最多一次判读，图和初筛结论独立，未配置时只显示初筛。未能同步数值结果时保留判读行，显示未同步，运行记为失败。见 [独立视觉判读](decisions/0014-independent-visual-review.md)。
 
 ## 前端展示
 
-- 一条回答的工具调用归为一个调查过程；依据按测点从官方 tool part 的 artifact 派生，在正文第一次引用处插入可收起的卡片。
-- 引用没有对应的已完成、可展示依据时不显示编号或占位文字；正文与调查过程中的真实失败信息保留。
+- 一条回答的工具调用归为一个调查过程；依据按测点从官方 tool part 的 artifact 派生，在正文第一次引用处插入可收起的卡片。 正文前可预览首份已有位移观测，地图入口在回答末尾默认收起。
+- 复用引用按当前可见分支回到原消息和原工具；没有对应的已完成、可展示依据时不显示编号或占位文字；正文与调查过程中的真实失败信息保留。
 - 时间轴用按需加载的 ECharts：有固定参考的方向画累计位移，缺参考的方向退回窗口首点并说明；日降雨画成整日色块；台阶以曲线上的标记呈现。
 - 地图用高德 JavaScript API 2.0，密钥由后端 `AMAP_TOKEN` 运行时下发（`/map-config`）。前端使用后端给出的 WGS84 坐标（可判定的颠倒已在后端纠正），只在展示边界转 GCJ-02，非法坐标不绘制，前端不再交换经纬度。默认卫星图、北向上、禁止旋转，普通地图在深色主题下切换暗色样式；同组未取得位移的测点作空心灰圈参照；有场地坡向时画自适应对比度的下坡方向扇形；可按时间回放位移，地图内嵌浮层控件与详情卡片不裁切。
 - 主题、导航折叠和面板宽度只存于当前浏览器；颜色全部来自 CSS 变量，设计约束见 [DESIGN.md](../DESIGN.md)。

@@ -105,7 +105,12 @@ const StationRow: FC<{ station: StationListItem }> = ({ station }) => {
           {note}
         </span>
         <span className="text-end text-sm tabular-nums">
-          {change ? `${formatMillimeters(change.millimeters)} mm` : <span className="text-muted-foreground">—</span>}
+          {change ? (
+            <>
+              {formatMillimeters(change.millimeters)} mm
+              <span className="block text-xs text-muted-foreground">90 天{change.axis}净变化</span>
+            </>
+          ) : <span className="text-muted-foreground">&mdash;</span>}
         </span>
       </button>
     </li>

@@ -31,9 +31,10 @@ def snapshot(station=STATION, begin='2026-11-01 00:00:00', end='2026-11-02 00:00
     point = {'time': begin, 'n': 100.0, 'e': 200.0, 'u': 300.0}
     return {'version': 1, 'kind': 'gnss_series', 'status': 'success', 'data': {
         'station_uuid': station, 'station_name': '故障回归站', 'begin_time': begin, 'end_time': end,
-        'timezone': 'Asia/Shanghai', 'total_points': 1, 'returned_points': 1, 'downsampled': False,
-        'points': [point], 'summary': {'n': {'count': 1}, 'e': {'count': 1}, 'u': {'count': 1}, 'gaps': []},
-        'features': {'n': {'count': 1}}, 'comparisons': {},
+        'timezone': 'Asia/Shanghai', 'total_points': 2, 'returned_points': 2, 'downsampled': False,
+        'points': [point, {**point, 'time': end, 'n': 100.008}],
+        'summary': {'n': {'count': 2}, 'e': {'count': 2}, 'u': {'count': 2}, 'gaps': []},
+        'features': {'n': {'count': 2}}, 'comparisons': {},
     }}
 
 

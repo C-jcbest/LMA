@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS lma_inspection_stations (
 );
 -- 结构化初筛线索（类型、方向、窗口、幅度），供今日页与测点页按条呈现；reasons 保留给问题推荐。
 ALTER TABLE lma_inspection_stations ADD COLUMN IF NOT EXISTS findings jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- 局部巡检只改变本行的复查时间，批次完成时间仍代表原始巡检。
+ALTER TABLE lma_inspection_stations ADD COLUMN IF NOT EXISTS rechecked_at timestamptz;
 CREATE TABLE IF NOT EXISTS lma_station_results (
     session_id uuid NOT NULL REFERENCES lma_sessions(id) ON DELETE CASCADE,
     tool_call_id text NOT NULL, station_uuid text NOT NULL, station_name text NOT NULL,
@@ -171,7 +173,7 @@ class SessionStorage:
             )
             conclusions = await cursor.fetchall()
             cursor = await connection.execute(
-                """SELECT s.screening, s.reasons, i.finished_at
+                """SELECT s.screening, s.reasons, COALESCE(s.rechecked_at, i.finished_at) AS finished_at
                    FROM lma_inspection_stations s JOIN lma_inspections i ON i.id = s.inspection_id
                    WHERE s.station_uuid = %s AND i.status = 'success' ORDER BY i.started_at DESC LIMIT 1""",
                 (station_uuid,),
@@ -375,6 +377,7 @@ class SessionStorage:
                     row = await cursor.fetchone()
                     if row is not None:
                         target_id = str(row["id"])
+                recheck = target_id is not None
                 if target_id is None:
                     target_id = str(uuid4())
                     await connection.execute(
@@ -382,17 +385,13 @@ class SessionStorage:
                            VALUES (%s, 'success', %s, %s, now())""",
                         (target_id, len(screened), len(screened)),
                     )
-                else:
-                    await connection.execute(
-                        "UPDATE lma_inspections SET finished_at = now() WHERE id = %s",
-                        (target_id,),
-                    )
                 for station, result in screened:
                     await connection.execute(
                         """INSERT INTO lma_inspection_stations
-                           (inspection_id, station_uuid, station_name, group_name, screening, reasons, findings, metrics, trend)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           (inspection_id, station_uuid, station_name, group_name, screening, reasons, findings, metrics, trend, rechecked_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END)
                            ON CONFLICT (inspection_id, station_uuid) DO UPDATE SET
+                              rechecked_at = EXCLUDED.rechecked_at,
                              station_name = EXCLUDED.station_name,
                              group_name = EXCLUDED.group_name,
                              screening = EXCLUDED.screening,
@@ -402,7 +401,7 @@ class SessionStorage:
                              trend = EXCLUDED.trend""",
                         (target_id, station.station_uuid, station.station_name, station.group_name,
                          result.screening, Jsonb(result.reasons), Jsonb([asdict(finding) for finding in result.findings]),
-                         Jsonb(result.metrics), Jsonb(result.trend)),
+                         Jsonb(result.metrics), Jsonb(result.trend), recheck),
                     )
 
     async def suggestion_sources(self) -> dict:
@@ -414,6 +413,7 @@ class SessionStorage:
                        WHERE status = 'success' ORDER BY started_at DESC, id DESC LIMIT 1
                    ), inspected AS (
                        SELECT s.station_uuid, s.station_name, s.group_name, s.screening,
+                              COALESCE(s.rechecked_at, latest.finished_at) AS inspection_recorded_at,
                               jsonb_path_query_array(s.reasons, '$[0 to 5]') AS reasons,
                               s.metrics - 'long_quality' - 'recent_quality' || jsonb_build_object(
                                   'long_quality', (s.metrics->'long_quality') - 'gaps',
@@ -432,7 +432,7 @@ class SessionStorage:
                    ), candidates AS (
                        SELECT * FROM inspected
                        UNION ALL
-                       SELECT station_uuid, station_name, '' AS group_name, NULL AS screening,
+                       SELECT station_uuid, station_name, '' AS group_name, NULL AS screening, NULL AS inspection_recorded_at,
                               '[]'::jsonb AS reasons, '{}'::jsonb AS metrics
                        FROM (SELECT * FROM investigated ORDER BY created_at DESC, station_uuid LIMIT 2) r
                    ), name_counts AS (
@@ -446,7 +446,6 @@ class SessionStorage:
                        GROUP BY station_name
                    )
                    SELECT c.*,
-                          CASE WHEN c.screening IS NOT NULL THEN (SELECT finished_at FROM latest) END AS inspection_recorded_at,
                           CASE WHEN c.screening IS NOT NULL THEN (SELECT id FROM latest) END AS inspection_id,
                           COALESCE(history.items, '[]'::jsonb) AS conclusions,
                           names.total AS same_name_count

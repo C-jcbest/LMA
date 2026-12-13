@@ -179,7 +179,18 @@ class ScreeningTests(unittest.TestCase):
             points[index] = point(datetime.strptime(points[index].data_time, "%Y-%m-%d %H:%M:%S"), None)
         result = screen(points)
         self.assertEqual(result.metrics["valid_days"], 80)
-        self.assertEqual(len(result.trend), 80)
+        self.assertEqual(len(result.trend), 90)
+        self.assertEqual(result.trend[5:15], [None] * 10)
+        self.assertIsNotNone(result.trend[15])
+
+    def test_horizontal_trend_uses_one_shared_origin_and_preserves_missing_days(self):
+        points = daily(lambda i: i, noise_mm=0)
+        points[0].e = ""
+        del points[10]
+        result = screen(points[:-1])
+        self.assertEqual(result.trend[:3], [None, 0, 1])
+        self.assertIsNone(result.trend[10])
+        self.assertIsNone(result.trend[-1])
 
     def test_stale_recent_data_is_not_reported_as_stable(self):
         stale = [point(NOW - timedelta(days=5) - timedelta(hours=i), 100.0) for i in range(48)]
@@ -248,6 +259,26 @@ class ScreeningTests(unittest.TestCase):
 
 
 class InspectionIsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_recent_request_keeps_long_signal_without_claiming_outage(self):
+        import asyncio
+        import httpx
+        from app.beidou.schemas import Station
+        from app.inspection.runner import screen_with_points
+
+        class PartialClient:
+            async def get_daily_data(self, *args, sample_times=None):
+                if sample_times:
+                    return daily(lambda i: i * 1.2, noise_mm=0.1)
+                raise httpx.ReadTimeout("recent")
+
+        station = Station(station_uuid="s", station_name="测试点", station_type=3, group_uuid="g", group_name="组")
+        result, long_points, recent_points = await screen_with_points(PartialClient(), station, asyncio.Semaphore(1), NOW)
+        self.assertEqual(result.screening, "建议调查")
+        self.assertEqual(len(long_points), 90)
+        self.assertFalse(recent_points)
+        self.assertIn("近期窗口取数失败", result.reasons)
+        self.assertNotIn("最近 48 小时没有数据", result.reasons)
+
     async def test_unexpected_station_failure_only_affects_that_station(self):
         import asyncio
         from app.beidou.schemas import Station
@@ -258,7 +289,7 @@ class InspectionIsolationTests(unittest.IsolatedAsyncioTestCase):
                 raise ValueError("平台返回无法解析的数据")
 
         station = Station(station_uuid="s", station_name="坏数据站", station_type=3, group_uuid="g", group_name="组")
-        result, long_points, recent_points = await screen_with_points(BrokenClient(), station, asyncio.Semaphore(1))
+        result, long_points, recent_points = await screen_with_points(BrokenClient(), station, asyncio.Semaphore(1), NOW)
         self.assertEqual(long_points, [])
         self.assertEqual(recent_points, [])
         self.assertEqual(result.screening, "暂无法分析")

@@ -352,6 +352,7 @@ const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: 
   return (
     <CardShell
       title="测点位置"
+      defaultExpanded={false}
       meta={mapStations.every((station) => station.cumulative) ? undefined : '无固定参考的测点为本窗口变化'}
       flush
     >

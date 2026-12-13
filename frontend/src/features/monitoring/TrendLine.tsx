@@ -40,9 +40,11 @@ export const TrendLine: FC<TrendLineProps> = ({ values, emphasized = false, clas
     <svg
       viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
       preserveAspectRatio="none"
-      aria-hidden
+      role="img"
+      aria-label="90 天水平变化，相对首个北东共同有效观测"
       className={cn('block h-10 w-full', emphasized ? 'text-chart-north' : 'text-status-unknown', className)}
     >
+      <title>90 天水平变化，相对首个北东共同有效观测</title>
       {emphasized && isContinuous && (
         <path
           d={`${line} L${toX(values.length - 1)},${VIEW_HEIGHT} L${toX(0)},${VIEW_HEIGHT} Z`}

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { EASE_IN, EASE_OUT } from '@/components/ui/motion-primitives';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
-import { FindingChips, triggersOf } from '@/features/inspection/findings';
+import { FindingChips } from '@/features/inspection/findings';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
 import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
@@ -56,11 +56,10 @@ function investigationProgress(station: InspectionStation, inspectionFinishedAt:
 
 const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: string | undefined; highlightChange: boolean; index: number }> = ({ station, inspectionFinishedAt, highlightChange, index }) => {
   const { openStation } = useNavigation();
-  const leadTrigger = triggersOf(station.findings)[0];
   const change = largestChange(station);
   const isScreeningChanged = station.previous_screening !== station.screening;
   const isNew = station.previous_screening !== null && isScreeningChanged;
-  const progress = investigationProgress(station, inspectionFinishedAt);
+  const progress = investigationProgress(station, station.rechecked_at ?? inspectionFinishedAt);
 
   return (
     <motion.li
@@ -78,14 +77,19 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
         )}
       >
         <span className="min-w-0">
-          <span className="flex min-w-0 items-center gap-2.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <StatusDot status={station.screening} />
-            <span className="min-w-0 truncate text-base font-semibold">{station.station_name}</span>
+            <span className="min-w-0 max-w-full text-base font-semibold wrap-anywhere">{station.station_name}</span>
             <span className="text-muted-foreground min-w-0 truncate text-xs">{station.group_name}</span>
             {isNew && <span className="text-status-attention shrink-0 text-xs font-medium">新出现</span>}
           </span>
           <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ps-4.5">
-            <FindingChips findings={station.findings} limit={1} qualityLimit={1} showAmount={false} />
+            <FindingChips findings={station.findings} limit={1} qualityLimit={1} showAmount />
+            {station.rechecked_at && (
+              <time dateTime={station.rechecked_at} className="text-xs text-muted-foreground">
+                {new Date(station.rechecked_at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} 复查
+              </time>
+            )}
             {progress && (
               <span className={cn('text-xs', progress.isAfterInspection ? 'text-foreground' : 'text-muted-foreground')}>
                 {progress.isAfterInspection ? `已调查 · ${progress.status}` : `上次调查 · ${progress.status}`}
@@ -93,17 +97,17 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             )}
           </span>
         </span>
-        <span className="today-row-trend"><TrendLine values={station.trend} emphasized /></span>
-        {leadTrigger?.value_mm != null && (
+        <span className="today-row-trend">
+          {station.trend.length > 0 && <span className="today-trend-label">90 天水平变化</span>}
+          <TrendLine values={station.trend} emphasized />
+        </span>
+        {change && (
           <span className="today-row-change text-base font-medium tabular-nums">
-            {formatMillimeters(leadTrigger.value_mm)}
-            <span className="text-muted-foreground ms-1 text-xs font-normal">mm</span>
-          </span>
-        )}
-        {leadTrigger?.value_mm == null && change && (
-          <span className="today-row-change text-base font-medium tabular-nums">
+            <span className="block text-xs font-normal text-muted-foreground">
+              <span className="today-change-period">90 天</span>{change.axis}净变化
+            </span>
             {formatMillimeters(change.millimeters)}
-            <span className="text-muted-foreground ms-1 text-xs font-normal">mm {change.axis}</span>
+            <span className="ms-1 text-xs font-normal text-muted-foreground">mm</span>
           </span>
         )}
       </button>
@@ -149,7 +153,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
   const unavailableCount = stations.length - needsLook.length - quietCount;
   const unscreenedCount = directoryQuery.data && hasResults ? Math.max(0, directoryQuery.data.length - stations.length) : 0;
   const investigatedCount = needsLook
-    .filter((station) => investigationProgress(station, latest?.inspection?.finished_at)?.isAfterInspection)
+    .filter((station) => investigationProgress(station, station.rechecked_at ?? latest?.inspection?.finished_at)?.isAfterInspection)
     .length;
 
   let startLabel = hasResults ? '重新巡检' : '开始巡检';
@@ -173,11 +177,11 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
 
   return (
     <section aria-label="今日" className="aui-thread-welcome-root today mb-8">
-      <h1 className="text-2xl leading-snug font-semibold tracking-tight text-balance sm:text-3xl">{headline}</h1>
-      <div className="text-muted-foreground mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+      <h1 className="text-xl leading-snug font-semibold text-balance sm:text-2xl">{headline}</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
         {latest?.inspection && (
-          <time dateTime={latest.inspection.finished_at} className={cn('tabular-nums', historical && 'font-medium text-foreground')}>
-            {formatInspectionRecency(latest.inspection.finished_at, now)}
+          <time dateTime={latest.inspection.finished_at} className={cn('w-full tabular-nums sm:w-auto', historical && 'font-medium text-foreground')}>
+            上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
           </time>
         )}
         {needsLook.length > 0 && investigatedCount > 0 && (
@@ -256,7 +260,12 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
       )}
 
       {needsLook.length > 0 && (
-        <ul aria-label="建议调查的测点" className="mt-7 -mx-3 space-y-1">
+        <ul aria-label="建议调查的测点" className="mt-5 -mx-3 divide-y border-y">
+          <li aria-hidden className="today-row today-columns text-xs text-muted-foreground">
+            <span className="ps-4.5">测点与线索</span>
+            <span className="text-center">90 天水平变化</span>
+            <span className="text-end">90 天最大净变化</span>
+          </li>
           {needsLook.map((station, index) => (
             <AttentionRow key={station.station_uuid} station={station} inspectionFinishedAt={latest?.inspection?.finished_at} highlightChange={isInspectionFinishedWhileOpen} index={index} />
           ))}

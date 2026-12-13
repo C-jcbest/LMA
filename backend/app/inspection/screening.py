@@ -13,7 +13,7 @@ from typing import Literal, Sequence
 
 from app.beidou.schemas import GnssDataPoint
 from app.business_time import TIME_FORMAT
-from app.observations import finite_number, normalize_observations, observation_quality
+from app.observations import finite_number, normalize_observations, observation_quality, sampling_calendar
 
 Screening = Literal["建议调查", "未见明显变化", "数据不足", "暂无法分析"]
 
@@ -301,12 +301,25 @@ def _cumulative_offset(points: Sequence[GnssDataPoint], reference: dict[str, flo
     return {**offsets, 'observed_at': max(valid_times), 'observed_at_by_metric': observed_at}
 
 
-def _horizontal_trend(north: AxisSeries, east: AxisSeries) -> list[float | None]:
-    east_by_day = dict(zip(east.days, east.values))
-    return [
-        round(math.hypot(value, east_by_day[day]), 2) if day in east_by_day else None
-        for day, value in zip(north.days, north.values)
-    ]
+def _horizontal_trend(points, now: datetime) -> list[float | None]:
+    """按完整日历保留断点，以首个北东共同有效的时刻为相对起点。"""
+    calendar = sampling_calendar(
+        (now - timedelta(days=LONG_WINDOW_DAYS)).strftime(TIME_FORMAT),
+        now.strftime(TIME_FORMAT), sample_times=["15:00"],
+    )
+    by_time = {point.data_time: point for point in points}
+    origin = None
+    trend = []
+    for moment in calendar:
+        point = by_time.get(moment)
+        if point is None or point.n is None or point.e is None:
+            trend.append(None)
+            continue
+        if origin is None:
+            origin = point
+        distance = math.hypot(point.n - origin.n, point.e - origin.e)
+        trend.append(round(distance * _MILLIMETERS_PER_METER, 2))
+    return trend
 
 
 def _window_points(points: Sequence[GnssDataPoint], start: datetime, end: datetime) -> tuple[list[GnssDataPoint], int]:
@@ -394,7 +407,7 @@ def screen_station(
             "data", "quality", f"近 {RECENT_WINDOW_DAYS} 天数据完整度 {recent_completeness:.0%}", window="recent",
         ))
 
-    trend = [] if history_insufficient else _horizontal_trend(series["n"], series["e"])
+    trend = [] if history_insufficient else _horizontal_trend(long_points, now)
     triggers = [finding for finding in findings if finding.role == "trigger"]
     notes = [finding for finding in findings if finding.role == "quality"]
     unconfirmed_steps = [finding for finding in notes if finding.kind in ("tail_step", "gap_jump")]

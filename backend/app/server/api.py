@@ -226,11 +226,11 @@ def project_lab_state(values: dict) -> dict:
     return {**project_state(values), "ui": list(values.get("ui", []))}
 
 
-def lab_label(values: dict) -> str | None:
-    for item in values.get("ui", []):
+def lab_summary(values: dict) -> dict:
+    for item in reversed(values.get("ui", [])):
         if item.get("name") == SUMMARY_COMPONENT:
-            return item.get("props", {}).get("label")
-    return None
+            return item["props"]
+    return {}
 
 
 def graph_config(session_id: str, checkpoint_id: str | None = None) -> dict:
@@ -798,7 +798,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                         final_state = data
                         control.update_values(data)
                 if not cancel_scope.cancel_called:
-                    status = "success"
+                    status = "success" if lab_summary(final_state).get("status") == "done" else "error"
                     control.publish(sse_event("values", project_lab_state(final_state)))
         except asyncio.CancelledError:
             raise
@@ -808,7 +808,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             control.publish(sse_event("error", {"message": "本次巡检未能完成，已推送的结果保留。"}))
         finally:
             with anyio.CancelScope(shield=True):
-                await app.state.storage.finish_lab_inspection(key, status, lab_label(final_state))
+                await app.state.storage.finish_lab_inspection(key, status, lab_summary(final_state).get("label"))
             active_lab_runs.pop(key, None)
             control.finished.set()
             control.close()

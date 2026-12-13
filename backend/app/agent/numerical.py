@@ -1,4 +1,5 @@
 """独立 GNSS 数值计算；描述统计与候选事件分开，不对缺测插值。"""
+from bisect import bisect_right
 from collections import Counter
 from statistics import median
 import math
@@ -26,6 +27,8 @@ def _candidate_events(moments, mm, adjacent):
     noise = 1.4826 * median(abs(step - center) for step in steps)
     threshold = max(6 * noise, 3 * median(abs(step) for step in steps), 1e-6)
     candidates = [index for index in sorted(adjacent) if abs(mm[index + 1] - mm[index]) > threshold]
+    candidate_indices = set(candidates)
+    gaps = [index for index in range(len(mm) - 1) if index not in adjacent]
     events = []
     for index in candidates:
         before_start = index
@@ -33,7 +36,7 @@ def _candidate_events(moments, mm, adjacent):
             before_start -= 1
         after_end = index + 1
         while after_end < len(mm) - 1 and after_end in adjacent:
-            if after_end in candidates:
+            if after_end in candidate_indices:
                 break
             after_end += 1
         previous_level = median(mm[before_start:index + 1])
@@ -50,10 +53,11 @@ def _candidate_events(moments, mm, adjacent):
             followup_end += 1
         followup_shifts = [mm[following] - previous_level for following in range(index + 1, followup_end + 1)]
         tail_shift = median(after[-3:]) - previous_level if len(after) >= 3 else None
-        unknown = []
-        for gap in range(index + 1, len(mm) - 1):
-            if gap not in adjacent:
-                unknown.append({'from': moments[gap].strftime(TIME_FORMAT), 'to': moments[gap + 1].strftime(TIME_FORMAT)})
+        first_gap = bisect_right(gaps, index)
+        unknown = [
+            {'from': moments[gap].strftime(TIME_FORMAT), 'to': moments[gap + 1].strftime(TIME_FORMAT)}
+            for gap in gaps[first_gap:first_gap + 100]
+        ]
         events.append({
             'time': moments[index + 1].strftime(TIME_FORMAT),
             'step_mm': mm[index + 1] - mm[index], 'level_shift_mm': shift,
@@ -63,7 +67,7 @@ def _candidate_events(moments, mm, adjacent):
             'observed_until': moments[after_end].strftime(TIME_FORMAT),
             'held_until': moments[held_end].strftime(TIME_FORMAT),
             'held_hours': (moments[held_end] - moments[index + 1]).total_seconds() / 3600,
-            'followup_count': len(after), 'later_unknown_intervals': unknown[:100],
+            'followup_count': len(after), 'later_unknown_intervals': unknown,
         })
     return events
 

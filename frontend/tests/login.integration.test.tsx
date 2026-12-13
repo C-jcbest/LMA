@@ -49,8 +49,7 @@ describe('访问保护', () => {
     await userEvent.type(await screen.findByRole('textbox', { name: '账号' }), 'admin');
     await userEvent.type(screen.getByLabelText('密码'), 'right');
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-
-    expect(await screen.findByRole('button', { name: '设置' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '设置' }, { timeout: 5000 })).toBeInTheDocument();
     await waitFor(() => expect(mockClient.getLatestInspection).toHaveBeenCalled());
 
     act(() => {
@@ -62,7 +61,6 @@ describe('访问保护', () => {
   it('未启用访问保护时直接进入应用', async () => {
     mockClient.getAuthSession.mockResolvedValue({ enabled: false, authenticated: true });
     render(<App />);
-
-    expect(await screen.findByRole('textbox', { name: '输入监测问题' })).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: '输入监测问题' }, { timeout: 5000 })).toBeInTheDocument();
   });
 });

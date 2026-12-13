@@ -43,7 +43,6 @@ export const evidenceNumbers = (markdown: string) =>
 
 interface Block {
   lines: string[];
-  isHeading: boolean;
   isTable: boolean;
   isContinuation: boolean;
 }
@@ -59,7 +58,6 @@ function splitBlocks(markdown: string): Block[] {
     const first = current[0]!;
     blocks.push({
       lines: current,
-      isHeading: /^#{1,6}\s/.test(first),
       isTable: TABLE_LINE_PATTERN.test(first),
       isContinuation: /^[ \t]/.test(first),
     });
@@ -87,17 +85,12 @@ interface InsertOptions {
 
 export function insertEvidenceCards(markdown: string, options: InsertOptions): string {
   const shown = new Set(options.alreadyShown);
-  let mapPending = options.includeStationMap;
   let pendingCards: string[] = [];
   const output: string[] = [];
   const blocks = splitBlocks(withoutEchoedEvidenceMarkers(markdown));
 
   blocks.forEach((block, index) => {
     output.push(block.lines.join('\n'));
-    if (mapPending && !block.isHeading) {
-      pendingCards.push(STATION_MAP_CARD);
-      mapPending = false;
-    }
     for (const id of citedEvidenceIds(block.lines.join('\n'))) {
       if (options.cardEvidenceIds.has(id) && !shown.has(id)) {
         shown.add(id);
@@ -111,5 +104,8 @@ export function insertEvidenceCards(markdown: string, options: InsertOptions): s
       pendingCards = [];
     }
   });
+  if (options.includeStationMap) {
+    output.push(cardMarker(STATION_MAP_CARD, false));
+  }
   return output.join('\n\n');
 }

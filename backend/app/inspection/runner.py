@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable
 
 import httpx
@@ -13,6 +13,7 @@ from app.beidou.schemas import GnssDataPoint, Station
 from app.observations import station_reference
 from app.business_time import TIME_FORMAT, business_now
 from app.inspection.screening import (
+    Finding,
     LONG_WINDOW_DAYS,
     RECENT_WINDOW_DAYS,
     ScreeningResult,
@@ -29,32 +30,38 @@ _UPSTREAM_CONCURRENCY = 4
 
 
 async def screen_with_points(
-    client: BeidouClient, station: Station, limiter: asyncio.Semaphore,
+    client: BeidouClient, station: Station, limiter: asyncio.Semaphore, now: datetime,
 ) -> tuple[ScreeningResult, list[GnssDataPoint], list[GnssDataPoint]]:
-    """读取一个测点的长期与近期数据并初筛；同时返回长期与近期序列供视觉初判按触发窗口选图。"""
-    now = business_now().replace(tzinfo=None)
+    """两个窗口共用巡检截止时间，数值和视觉判读使用同一批观测。"""
     end_time = now.strftime(TIME_FORMAT)
-    try:
+
+    async def fetch(days, sample_times=None):
+        begin = (now - timedelta(days=days)).strftime(TIME_FORMAT)
         async with limiter:
-            long_points = await client.get_daily_data(
-                station.station_uuid,
-                (now - timedelta(days=LONG_WINDOW_DAYS)).strftime(TIME_FORMAT),
-                end_time,
-                sample_times=_LONG_WINDOW_SAMPLE_TIMES,
-            )
-            recent_points = await client.get_daily_data(
-                station.station_uuid,
-                (now - timedelta(days=RECENT_WINDOW_DAYS)).strftime(TIME_FORMAT),
-                end_time,
-            )
-    except (BeidouApiError, httpx.HTTPError):
-        logger.warning("inspection data request failed", exc_info=True)
+            try:
+                return await client.get_daily_data(station.station_uuid, begin, end_time, sample_times=sample_times)
+            except (BeidouApiError, httpx.HTTPError):
+                logger.warning("inspection request failed: %s days=%s", station.station_uuid, days)
+            except Exception:
+                logger.exception("inspection station failed: %s days=%s", station.station_uuid, days)
+            return None
+
+    long_points, recent_points = await asyncio.gather(
+        fetch(LONG_WINDOW_DAYS, _LONG_WINDOW_SAMPLE_TIMES), fetch(RECENT_WINDOW_DAYS),
+    )
+    if long_points is None and recent_points is None:
         return ScreeningResult("暂无法分析", ["监测平台数据暂不可用"]), [], []
-    except Exception:
-        logger.exception("inspection station failed: %s", station.station_uuid)
-        return ScreeningResult("暂无法分析", ["该测点数据无法解析，初筛未完成"]), [], []
     try:
-        return screen_station(long_points, recent_points, station_reference(station), now), long_points, recent_points
+        result = screen_station(long_points or [], recent_points or [], station_reference(station), now)
+        if long_points is None or recent_points is None:
+            missing = "长期" if long_points is None else "近期"
+            note = f"{missing}窗口取数失败"
+            # 没有拿到这个窗口，不应把它表述成设备离线或实际缺测。
+            missing_window = "long" if long_points is None else "recent"
+            result.findings = [item for item in result.findings if item.window != missing_window]
+            result.findings.insert(0, Finding("data", "quality", note, window=missing_window))
+            result.reasons = [item.text for item in result.findings]
+        return result, long_points or [], recent_points or []
     except Exception:
         logger.exception("inspection screening failed: %s", station.station_uuid)
         return ScreeningResult("暂无法分析", ["该测点初筛计算失败"]), [], []
@@ -75,8 +82,10 @@ async def run_inspection(
             await storage.set_inspection_total(inspection_id, len(stations))
             limiter = asyncio.Semaphore(_UPSTREAM_CONCURRENCY)
 
+            now = business_now().replace(tzinfo=None)
+
             async def screen_and_count(station: Station) -> ScreeningResult:
-                result, _, _ = await screen_with_points(client, station, limiter)
+                result, _, _ = await screen_with_points(client, station, limiter, now)
                 await storage.increment_inspection_progress(inspection_id)
                 return result
 

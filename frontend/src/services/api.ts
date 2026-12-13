@@ -42,6 +42,7 @@ export interface InspectionStation {
   metrics: { last_observed_at?: string | null; net_change_mm?: Partial<Record<'n' | 'e' | 'u', number>> };
   trend: Array<number | null>;
   previous_screening: Screening | null;
+  rechecked_at?: string | null;
   last_conclusion: { status: string; reason: string; session_id: string; created_at: string } | null;
 }
 

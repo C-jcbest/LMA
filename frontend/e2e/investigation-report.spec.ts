@@ -136,6 +136,22 @@ const proseHistory = () => {
   ];
 };
 
+test('追问沿用上一轮的依据时定位原测点和原始窗口', async ({ page }) => {
+  await mockApi(page);
+  const history = [
+    ...proseHistory(),
+    { type: 'human', id: 'follow-up', content: '之前长期那段呢？' },
+    { type: 'ai', id: 'second-answer', content: '还是这段。[1](#evidence-Elong)' },
+  ];
+  await page.route('**/api/sessions/report-session/state', (route) =>
+    route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
+  await page.goto('/?threadId=report-session');
+  const reply = page.locator('p').filter({ hasText: '还是这段。' });
+  await reply.getByRole('button', { name: /查看依据 1/ }).click();
+  await expect(inspector(page).getByRole('heading', { name: '测试点 A' })).toBeVisible();
+  await expect(inspector(page).getByText(/08-01/).first()).toBeVisible();
+});
+
 test('首页提问创建独立调查，原会话草稿不被覆盖', async ({ page }) => {
   await mockApi(page);
   let created = 0;

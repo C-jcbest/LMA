@@ -279,6 +279,20 @@ const stepStateOf = (part: ToolPart, envelope: ToolArtifactEnvelope | undefined)
 
 const INLINE_KINDS = new Set(['station_list', 'weather', 'computation']);
 
+export function findCitedTool(parts: readonly { type: string }[], id: string) {
+  for (const part of parts) {
+    if (!isToolCall(part)) continue;
+    const envelope = decodeToolPart(part);
+    if (!envelope || envelope.evidence_id !== id || envelope.status === 'error' || !hasChartableData(envelope)) {
+      continue;
+    }
+    const stationId = stationNameOf(envelope) ? stationUuidOf(envelope) ?? 'evidence:' + part.toolCallId : undefined;
+    if (stationId || INLINE_KINDS.has(envelope.kind)) {
+      return { stationId, toolCallId: part.toolCallId, detail: stepDetail(envelope) };
+    }
+  }
+}
+
 export function findInlineEvidence(parts: readonly { type: string }[], toolCallId: string) {
   const part = parts.filter(isToolCall).find((item) => item.toolCallId === toolCallId);
   const envelope = part ? decodeToolPart(part) : undefined;

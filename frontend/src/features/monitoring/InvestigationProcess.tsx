@@ -24,7 +24,8 @@ import {
 } from './investigation';
 import { ConclusionStatusStrip } from './InvestigationReport';
 import { useStationInspector } from './StationInspectorContext';
-import { displacementOf, seriesDuration } from './timeline';
+import { displacementOf, seriesDuration, seriesLabel } from './timeline';
+import { formatMillimeters } from './status';
 
 const MAX_VISIBLE_STATIONS = 6;
 const SPARKLINE_WIDTH = 40;
@@ -192,6 +193,37 @@ const headlineOf = (steps: readonly InvestigationStep[], stationCount: number, i
     : `已完成 ${steps.length} 项查询`;
 };
 
+const ObservationPreview: FC<{ steps: InvestigationStep[]; messageId: string }> = ({ steps, messageId }) => {
+  const { openEvidence } = useStationInspector();
+  const step = steps.find((item) => item.state === 'complete' && item.stationId && item.envelope?.kind === 'gnss_series'
+    && item.envelope.data.points.length > 0);
+  if (!step || step.envelope?.kind !== 'gnss_series') return null;
+  const { data } = step.envelope;
+  const changes = Object.entries({ n: '北向', e: '东向', u: '垂直' }).flatMap(([axis, label]) => {
+    const value = data.features?.[axis]?.net_change_mm;
+    return typeof value === 'number' && Number.isFinite(value) ? [`${label} ${formatMillimeters(value)} mm`] : [];
+  });
+  return (
+    <button
+      type="button"
+      onClick={() => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId })}
+      className="flex w-full items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-start text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-accent"
+    >
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <strong className="wrap-anywhere">{data.station_name}</strong>
+          <span className="text-xs text-muted-foreground">{seriesLabel(data)}</span>
+        </span>
+        <span className="mt-1 flex flex-wrap gap-x-3 tabular-nums">
+          {changes.length > 0 ? <span>窗口净变化</span> : <span>{data.points.length} 个观测时刻</span>}
+          {changes.map((change) => <span key={change}>{change}</span>)}
+        </span>
+      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+  );
+};
+
 export const InvestigationProcess: FC = () => {
   const messageId = useAuiState((state) => state.message.id);
   const parts = useAuiState((state) => state.message.parts);
@@ -203,7 +235,7 @@ export const InvestigationProcess: FC = () => {
   const stations = useMemo(() => collectStations(parts), [parts]);
   const conclusions = useMemo(() => findConclusions(parts), [parts]);
   const steps = useMemo(() => buildSteps(parts, stations), [parts, stations]);
-  const { narrationNotes } = useMemo(() => splitAnswerParts(parts, isRunning), [parts, isRunning]);
+  const { narrationNotes, firstAnswerTextIndex } = useMemo(() => splitAnswerParts(parts, isRunning), [parts, isRunning]);
   const failures = steps.filter((step) => step.state === 'failed' && step.envelope?.error);
 
   if (steps.length === 0) return null;
@@ -226,7 +258,8 @@ export const InvestigationProcess: FC = () => {
 
   return (
     <div data-slot="investigation" className="investigation-process mb-3 flex flex-col gap-2">
-      {steps.length > 0 && <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
+      {isRunning && firstAnswerTextIndex < 0 && <ObservationPreview steps={steps} messageId={messageId} />}
+      <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger className="group/process flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-start text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <StepIcon state={headlineState} />
           <span className={cn('min-w-0 truncate', isRunning && 'text-shimmer')} role={isRunning ? 'status' : undefined}>
@@ -249,7 +282,7 @@ export const InvestigationProcess: FC = () => {
             )}
           </div>
         </CollapsibleContent>
-      </Collapsible>}
+      </Collapsible>
 
       {failures.length > 0 && (
         <Collapsible open={showFailures} onOpenChange={setShowFailures}>

@@ -93,7 +93,7 @@ export function TodayPage({
                 exit={{ opacity: 0, height: 0, transition: EASE_IN }}
                 className="overflow-hidden"
               >
-                <div className="mb-2 flex flex-wrap gap-1.5">
+                <div className="mb-2 hidden flex-wrap gap-1.5 sm:flex">
                   {starters.map((starter) => (
                     <button
                       key={starter}
@@ -115,7 +115,7 @@ export function TodayPage({
             <textarea
               ref={inputRef}
               aria-label="输入监测问题"
-              placeholder="询问监测数据、变化趋势、降雨关联或场地环境…"
+              placeholder="询问测点、趋势或降雨关联…"
               value={draft} onChange={(event) => onDraftChange(event.target.value)} disabled={sending}
               rows={2} enterKeyHint="send"
               className="max-h-48 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-6 outline-none placeholder:text-muted-foreground/60 [field-sizing:content]"

@@ -4,10 +4,37 @@ import { MarkdownText } from '@/components/markdown-text';
 import { cn } from 'cn';
 import { cardReferenceFromHref, citedEvidenceIds, evidenceNumbers, insertEvidenceCards, type CardReference } from './evidence-cards';
 import { EvidenceCard, hasEvidenceCard, mapContentOf } from './EvidenceCards';
-import { buildSteps, collectStations, splitAnswerParts, type InvestigationStep } from './investigation';
+import { buildSteps, collectStations, findCitedTool, splitAnswerParts, type InvestigationStep } from './investigation';
 import { useStationInspector } from './StationInspectorContext';
 
 const EvidenceContext = createContext<{ steps: InvestigationStep[]; numbers: Map<string, number> }>({ steps: [], numbers: new Map() });
+
+const PriorCitation: FC<{ id: string; number: number }> = ({ id, number }) => {
+  const { openEvidence } = useStationInspector();
+  const messages = useAuiState((state) => state.thread.messages);
+  const messageId = useAuiState((state) => state.message.id);
+  const source = useMemo(() => {
+    // 只在当前可见分支、当前回答之前寻找原始工具。重复编号不得误指向另一份依据。
+    let match;
+    for (const message of messages) {
+      if (message.id === messageId) return match;
+      if (message.role !== 'assistant') continue;
+      const tool = findCitedTool(message.content, id);
+      if (tool) {
+        if (match) return undefined;
+        match = { ...tool, messageId: message.id };
+      }
+    }
+    return undefined;
+  }, [messages, messageId, id]);
+  if (!source) return null;
+  return (
+    <button type="button" aria-label={`查看依据 ${number}：${source.detail ?? '之前的调查'}`}
+      className="evidence-citation" onClick={() => openEvidence(source)}>
+      {number}
+    </button>
+  );
+};
 
 const EvidenceLink: FC<ComponentProps<'a'>> = ({ href, children, ...props }) => {
   const messageId = useAuiState((state) => state.message.id);
@@ -22,9 +49,9 @@ const EvidenceLink: FC<ComponentProps<'a'>> = ({ href, children, ...props }) => 
   const id = href.slice('#evidence-'.length);
   const citationNumber = numbers.get(id);
   const step = steps.find((item) => item.evidenceId === id && item.state === 'complete');
-  if (!step || !citationNumber || (!step.stationId && !step.inlineEnvelope)) {
-    return null;
-  }
+  if (!citationNumber) return null;
+  if (!step) return <PriorCitation id={id} number={citationNumber} />;
+  if (!step.stationId && !step.inlineEnvelope) return null;
   return (
     <button
       type="button"
@@ -83,7 +110,7 @@ export const EvidenceMarkdown: FC = () => {
   const cardKey = steps.filter(hasEvidenceCard).map((step) => step.evidenceId).join();
   const alreadyShownKey = earlierTexts.flatMap(citedEvidenceIds).join();
   const isFirstAnswerPart = partIndex >= 0 ? partIndex === firstAnswerTextIndex : earlierTexts.length === 0;
-  const includeStationMap = isFirstAnswerPart && mapContentOf(stations, new Map()).stations.length > 0;
+  const includeStationMap = !isRunning && isFirstAnswerPart && mapContentOf(stations, new Map()).stations.length > 0;
 
   const preprocess = useCallback(
     (markdown: string) => insertEvidenceCards(markdown, {

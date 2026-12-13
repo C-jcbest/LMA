@@ -37,7 +37,7 @@ def displacement() -> tuple[str, dict]:
     """返回固定位移序列。"""
     return tool_result({"ok": True}, kind="gnss_series", display=series(comparisons={
         "station_names": {STATION: "测试点", OTHER: "对比点"}, "failures": {},
-        "snapshots": {STATION: [{"time": "2026-10-01 00:00:00", "n": 100}], OTHER: [{"time": "2026-10-01 00:00:00", "n": 100}]},
+        "snapshots": {STATION: series()["points"], OTHER: series(station=OTHER)["points"]},
     }))
 
 
@@ -194,6 +194,18 @@ class ConclusionTests(AgentToolTestCase):
         )
         self.assertTrue(is_tool_feedback(results["r1"]))
         self.assertIn("数据不足", results["r1"].content)
+
+    async def test_requested_range_is_not_observed_coverage(self):
+        for station in (STATION, OTHER):
+            for start in ("00", "01"):
+                with self.subTest(station=station, start=start):
+                    args = self.conclusion("未见明显变化", station=station,
+                                           begin=f"2026-10-01 {start}:00:00", end="2026-10-01 10:00:00")
+                    results = await self.run_calls(
+                        call("d1", "displacement"), call("d2", "displacement"),
+                        call("r1", "record_conclusions", args),
+                    )
+                    self.assertTrue(is_tool_feedback(results["r1"]))
 
     async def test_station_without_any_evidence_cannot_be_recorded(self):
         results = await self.run_calls(call("r1", "record_conclusions", self.conclusion("数据不足", station="33333333-3333-3333-3333-333333333333")))
