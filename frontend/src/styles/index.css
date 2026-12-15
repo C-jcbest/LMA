@@ -776,6 +776,12 @@
 .print-report-body table { width: 100%; table-layout: fixed; font-size: 12px; }
 .print-report-body :is(th,td) { padding: 4px; border-bottom: 1px solid hsl(240 6% 88%); text-align: left; }
 .print-report-body .aui-md p { margin-bottom: 6px; }
+.print-report-body .print-priorities { font-size: 14px; }
+.print-priorities :is(th, td):first-child { width: 42%; }
+.print-quality :is(th, td):first-child { width: 43%; }
+.print-report-body .print-priorities :is(th, td) { padding: 10px 4px; }
+.print-report-body .print-station { border-top: 1px solid hsl(240 6% 88%); }
+.print-report-body .print-station figure { margin-top: 12px; }
 .print-report-evidence ol { padding: 0; list-style: none; font-size: 12px; }
 .print-report-status li { padding-block: 6px; }
 .print-report-status li p { font-size: 13px; }

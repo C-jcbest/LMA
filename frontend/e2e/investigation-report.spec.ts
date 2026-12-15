@@ -671,6 +671,8 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   await page.getByRole('button', { name: 'Markdown', exact: true }).click();
   const markdown = await readFile((await (await markdownFile).path())!, 'utf8');
   expect(markdown).toContain('2026-11-03 16:00:00');
+  expect(markdown).toContain('1 个建议调查　1 个数据不足');
+  expect(markdown).toContain('## 优先复核');
   expect(markdown).toContain('北向持续变化');
   expect(markdown).toContain('有效观测不足');
   expect(markdown).not.toContain('仅模型可读');

@@ -6,7 +6,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from app.agent.tool_protocol import ToolInputError
+from app.inspection.report import check_inspection_request
 
 from app.config import Settings
 from app.server.api import create_app
@@ -15,6 +18,27 @@ from runtime_fixtures import ScriptedModel
 from test_inspection_api import FakeBeidou
 
 URI = os.environ.get("LMA_TEST_DATABASE_URI", "")
+
+
+class InspectionRequestTests(unittest.TestCase):
+    def test_history_reading_negation_and_scope_expansion_cannot_start_batches(self):
+        for question, scope, name in [
+            ("请查看上次全网巡检报告", "all", ""),
+            ("只查 K3，不要巡检", "group", "K3"),
+            ("巡检 K3 分组", "all", ""),
+            ("巡检 K31", "group", "K3"),
+            ("巡检 K3 组内所有测点", "all", ""),
+            ("查看 K3 位移", "group", "K3"),
+        ]:
+            with self.subTest(question=question), self.assertRaises(ToolInputError):
+                check_inspection_request([HumanMessage(content=question)], scope, name)
+
+    def test_only_one_batch_per_turn(self):
+        question = HumanMessage(content="巡检全网")
+        messages = [question, ToolMessage(content="完成", name="run_inspection", tool_call_id="one")]
+        with self.assertRaises(ToolInputError):
+            check_inspection_request(messages, "all", "")
+        check_inspection_request([*messages, HumanMessage(content="重新巡检全网")], "all", "")
 
 
 @unittest.skipUnless(URI.endswith("/lma_test"), "需隔离的 lma_test")

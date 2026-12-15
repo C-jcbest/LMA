@@ -858,7 +858,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             raise HTTPException(409, "巡检未完成。")
         key = str(inspection_id)
         snapshot = await app.state.lab.aget_state(graph_config(key))
-        return report_from_state(key, snapshot.values)
+        return {**report_from_state(key, snapshot.values), "finished_at": record["finished_at"]}
 
     @app.post("/lab/inspections/{inspection_id}/runs")
     async def stream_lab_run(inspection_id: UUID, body: LabRunInput):

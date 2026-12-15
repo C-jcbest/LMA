@@ -6,9 +6,12 @@ import type { InspectionReport } from '@/types/envelope';
 import { downloadReport } from '../monitoring/download-report';
 
 function stationNotes(row: InspectionReport['rows'][number]) {
-  const notes = [...row.triggers, ...row.quality].map((item) => item.text);
+  const notes = row.triggers.map((item) => item.text);
+  if (row.quality.length) {
+    notes.push('观测质量　' + row.quality.map((item) => item.text).join('；'));
+  }
   if (row.change) {
-    notes.unshift('90 天最大分量净变化　' + row.change.axis + ' ' + row.change.millimeters + ' mm');
+    notes.unshift('90 天窗口内净变化最大的分量　' + row.change.axis + ' ' + row.change.millimeters + ' mm');
   }
   if (row.vision?.summary) {
     notes.push('曲线初判　' + row.vision.summary);
@@ -29,11 +32,36 @@ function stationNotes(row: InspectionReport['rows'][number]) {
 }
 
 function cutoffText(report: InspectionReport) {
-  return report.cutoff ? '巡检截止　' + report.cutoff.replace('T', ' ') + '（北京时间）' : '未记录数据截止时间';
+  if (report.cutoff) {
+    return '巡检截止　' + report.cutoff.replace('T', ' ') + '（北京时间）';
+  }
+  if (report.finished_at) {
+    const finished = new Date(report.finished_at).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' });
+    return '巡检完成　' + finished + '（北京时间）　未记录数据截止时间';
+  }
+  return '未记录数据截止时间';
 }
 
 function overview(report: InspectionReport) {
-  return report.label + '　' + report.total + ' 个测点，' + report.attention + ' 个建议调查';
+  const counts = new Map<string, number>();
+  for (const row of report.rows) {
+    counts.set(row.screening, (counts.get(row.screening) ?? 0) + 1);
+  }
+  const statuses = Array.from(counts, ([label, count]) => count + ' 个' + label);
+  return [report.label, report.total + ' 个测点', ...statuses].join('　');
+}
+
+function priorities(report: InspectionReport) {
+  return report.rows.filter((row) => row.screening === '建议调查').map((row) => ({
+    name: [row.group_name, row.station_name].filter(Boolean).join(' · '),
+    reason: row.triggers[0]?.text ?? row.quality[0]?.text ?? '待人工核对',
+  }));
+}
+
+function qualityOnly(row: InspectionReport['rows'][number]) {
+  return ['数据不足', '暂无法分析'].includes(row.screening)
+    && !row.change && !row.triggers.length && row.quality.length > 0
+    && !row.vision?.summary && !row.navr && !row.context_notes?.length;
 }
 
 function stationTitle(row: InspectionReport['rows'][number]) {
@@ -42,6 +70,10 @@ function stationTitle(row: InspectionReport['rows'][number]) {
 
 export function inspectionMarkdown(report: InspectionReport) {
   const lines = ['# 监测巡检报告', overview(report), cutoffText(report)];
+  const focus = priorities(report);
+  if (focus.length) {
+    lines.push('## 优先复核', focus.map((item) => '- ' + item.name + '　' + item.reason).join('\n'));
+  }
   for (const row of report.rows) {
     lines.push('## ' + stationTitle(row), ...stationNotes(row));
   }
@@ -107,12 +139,35 @@ export function InspectionDownloads({ id }: { id: string }) {
               <p>{overview(report)}</p>
               <p className="print-muted">{cutoffText(report)}</p>
             </header>
-            {report.rows.map((row, i) => (
-              <section className="aui-md" key={i}>
+            {report.attention > 0 && (
+              <table className="print-priorities">
+                <thead><tr><th>优先复核</th><th>主要线索</th></tr></thead>
+                <tbody>
+                  {priorities(report).map((item, index) => (
+                    <tr key={index}><td>{item.name}</td><td>{item.reason}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {report.rows.some(qualityOnly) && (
+              <table className="print-quality">
+                <thead><tr><th>观测受限</th><th>原因</th></tr></thead>
+                <tbody>
+                  {report.rows.filter(qualityOnly).map((row, index) => (
+                    <tr key={index}>
+                      <td>{stationTitle(row)}</td>
+                      <td>{row.quality.map((item) => item.text).join('；')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {report.rows.filter((row) => !qualityOnly(row)).map((row, i) => (
+              <section className="aui-md print-station" data-keep-together key={i}>
                 <h2>{stationTitle(row)}</h2>
                 {stationNotes(row).map((note, j) => <p key={j}>{note}</p>)}
                 {row.screening === '建议调查' && row.vision?.image && (
-                  <figure><img src={row.vision.image} alt="双窗位移" /><figcaption>{row.station_name}　90 天与 7 天位移</figcaption></figure>
+                  <figure><img src={row.vision.image} alt="位移曲线" /><figcaption>{row.station_name}　巡检时的位移曲线</figcaption></figure>
                 )}
                 {row.navr?.images.map((src, j) => (
                   <figure key={j}><img src={src} alt="长期形变" /><figcaption>{row.station_name}　{j ? '候选局部图' : '日位移总览'}，第 0 天为 {row.navr?.origin}</figcaption></figure>

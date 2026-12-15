@@ -302,6 +302,7 @@ export interface NavrData {
 
 export interface InspectionReport {
   inspection_id: string;
+  finished_at?: string;
   label: string;
   cutoff: string;
   total: number;

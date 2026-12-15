@@ -2,14 +2,16 @@
 
 import asyncio
 import logging
+import re
 from datetime import timedelta
 from typing import Literal
 
-from langchain_core.tools import tool
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.agent.tool_protocol import ToolFailure, ToolInputError, tool_result
 from app.business_time import TIME_FORMAT
-from app.monitoring_data import match_names, monitoring, monitoring_scope, station_coordinates
+from app.monitoring_data import match_names, monitoring, monitoring_scope, name_key, station_coordinates
 from app.navr.review import review_series
 from app.rainfall import daily_rainfall, heavy_rain_events
 
@@ -83,15 +85,45 @@ def report_from_state(key, state):
     }
 
 
+def check_inspection_request(messages, scope: str, name: str) -> None:
+    """巡检会写入今日页。按本轮原始问题核对范围，工具返回和历史摘要不能授权新批次。"""
+    for message in reversed(messages):
+        if isinstance(message, ToolMessage) and message.name == "run_inspection" and message.status == "success":
+            raise ToolInputError("本轮已有巡检结果，请直接使用。")
+        if isinstance(message, AIMessage):
+            calls = [call for call in message.tool_calls if call["name"] == "run_inspection"]
+            if len(calls) > 1:
+                raise ToolInputError("一次只能巡检一个范围。")
+        if isinstance(message, HumanMessage) and message.additional_kwargs.get("lc_source") != "summarization":
+            question = message.text
+            break
+    else:
+        raise ToolInputError("请先明确要发起巡检的范围。")
+
+    if not re.search(r"巡检|排查", question) or re.search(
+        r"(?:不必|不用|无需|不要|禁止|别|取消|怎么|如何|是否|有没有|上次|历史|已完成|查看|查阅|看看|导出).{0,16}(?:巡检|排查)"
+        r"|巡检(?:过|了吗|记录|结果|报告|进度|状态|方法|流程|是什么)", question,
+    ):
+        raise ToolInputError("未确认需要新建巡检，请勿启动。")
+    if scope == "all":
+        if not re.search(r"全网|全站点|全量|(?:所有|全部)(?:的)?(?:测点|站点|移动站|分组)", question):
+            raise ToolInputError("未明确要求全网巡检，请核对范围。")
+        if re.search(r"(?:组|分组)(?:内|中|下|的)", question):
+            raise ToolInputError("范围涉及具体分组，请明确分组名。")
+        return
+    key = name_key(name)
+    if not key or not re.search(r"(?<![a-z0-9])" + re.escape(key) + r"(?![a-z0-9])", name_key(question)):
+        raise ToolInputError("巡检范围需与本轮问题中的分组名或测点名一致。")
+
+
 def inspection_tool(start):
     @tool(response_format="content_and_artifact")
-    async def run_inspection(scope: Literal["all", "group", "station"], name: str = ""):
+    async def run_inspection(scope: Literal["all", "group", "station"], runtime: ToolRuntime, name: str = ""):
         """按用户明确要求新建一次巡检并返回报告，会更新今日页。仅明确要求全网时使用 all。
         group 和 station 需提供明确分组名或测点名。不得仅因查看已有报告、分析趋势而启动。
         """
+        check_inspection_request(runtime.state["messages"], scope, name)
         target = {"kind": scope}
-        if scope != "all" and not name.strip():
-            raise ToolInputError("请明确巡检范围")
         if scope == "all" and name:
             raise ToolInputError("指定对象时请用分组或单站范围")
         async with monitoring() as data:

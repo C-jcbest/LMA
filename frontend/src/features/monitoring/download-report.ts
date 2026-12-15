@@ -7,8 +7,13 @@ function pageBreaks(report: HTMLElement, pageHeight: number): number[] {
   const height = Math.ceil(report.getBoundingClientRect().height);
   const breaks = new Set<number>([height]);
   const addBreak = (bottom: number) => breaks.add(Math.ceil(bottom - top));
-  for (const block of report.querySelectorAll('header, figure, ol > li, .aui-md p, .aui-md li, .aui-md tr, .aui-md pre')) {
-    if (block.closest('header, figure') !== null && !block.matches('header, figure')) continue;
+  // 整站内容能放进一张纸时，曲线、站名和发现一起换页。超长站点允许按段落与图片分开。
+  const groups = new Set([...report.querySelectorAll('[data-keep-together], header, figure')].filter(
+    (group) => group.getBoundingClientRect().height <= pageHeight - 24,
+  ));
+  for (const block of report.querySelectorAll('[data-keep-together], header, figure, li, .aui-md p, tr, .aui-md pre')) {
+    const group = block.parentElement?.closest('[data-keep-together], header, figure');
+    if (group && groups.has(group)) continue;
     addBreak(block.getBoundingClientRect().bottom);
     if (!block.matches('.aui-md p, .aui-md li')) continue;
     const range = document.createRange();
