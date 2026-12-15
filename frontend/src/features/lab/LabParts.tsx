@@ -121,23 +121,25 @@ export const InspectionSummaryPart: FC<DataMessagePartProps<SummaryProps>> = ({ 
         <h2 className="text-base font-semibold">{data.label ?? '准备巡检'}</h2>
         <p className="text-sm text-muted-foreground tabular-nums">{statusText}</p>
       </div>
-      <Progress className="mt-3 h-1 bg-muted" aria-label="巡检进度" value={progressValue} />
+      {data.status === 'running' && (
+        <Progress className="mt-3 h-1 bg-muted" aria-label="巡检进度" value={progressValue} />
+      )}
       <p className="mt-2 text-sm text-muted-foreground tabular-nums">
         已初筛 {screened} / {total}
         <span className="mx-2">·</span>
         <span className={cn(attention > 0 && 'text-status-attention')}>建议调查 {attention}</span>
         {data.vision_enabled && (
-          <><span className="mx-2">·</span>视觉初判 {judged} / {total - skipped}</>
+          <><span className="mx-2">·</span>视觉初判 {judged}{data.status === 'running' ? ' / ' + (total - skipped) : ' 个'}</>
         )}
         {skipped > 0 && <span> · 无观测 {skipped}</span>}
         {failed > 0 && <span className="text-destructive"> · 判读失败 {failed}</span>}
         {!!data.visual_only && <span className="font-medium text-foreground"> · 视觉补充线索 {data.visual_only}</span>}
       </p>
       {data.vision_enabled === false && (
-        <p className="mt-1 text-xs text-muted-foreground">未配置视觉模型，只显示初筛结果。</p>
+        <p className="mt-1 text-xs text-muted-foreground">未进行曲线初判。</p>
       )}
       {data.status === 'done' && data.common_mode_checked === false && (
-        <p className="mt-1 text-xs text-muted-foreground">单站巡检看不到同组其他测点，未检查同组同向变化。</p>
+        <p className="mt-1 text-xs text-muted-foreground">单站结果未作同组对照。</p>
       )}
     </section>
   );
@@ -178,7 +180,7 @@ const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
             }}
             className="mt-1 inline-flex min-h-8 items-center gap-1 rounded-md text-xs text-muted-foreground transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            模型看到的图
+            查看曲线
             <ChevronDownIcon aria-hidden className={cn('size-3.5 transition-transform duration-200', showImage && 'rotate-180')} />
           </button>
           <AnimatePresence initial={false}>
@@ -223,10 +225,10 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
         if ((event.target as Element).closest('button, a')) return;
         openStation(data.station_uuid);
       }}
-      className="today-row cursor-pointer rounded-lg transition-colors hover:bg-muted/50"
+      className="today-row inspection-row cursor-pointer rounded-lg transition-colors hover:bg-muted/50"
     >
-      <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="contents">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <StatusDot status={isPending ? null : data.screening} className={cn(isPending && 'animate-pulse')} />
           <button
             type="button"
@@ -235,12 +237,12 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
           >
             {data.station_name}
           </button>
-          <span className="shrink-0 text-xs text-muted-foreground">{data.group_name}</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{data.group_name}</span>
           {!isPending && data.screening !== '建议调查' && (
             <span className="shrink-0 text-xs text-muted-foreground">{data.screening}</span>
           )}
         </div>
-        <div className="ps-4.5">
+        <div className="col-span-full min-w-0 ps-4.5">
           {isPending && <p className="text-shimmer mt-1 text-sm">读取数据并初筛…</p>}
           {visibleTriggers.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-sm">
@@ -269,16 +271,24 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
           {(data.navr || data.context_notes) && (
             <details className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
               <summary className="cursor-pointer font-medium">长期复核</summary>
+              {data.navr && data.navr.state !== 'insufficient' && !data.navr.intervals.length && (
+                <p>可评估时段内未检出长期活动区间。</p>
+              )}
               {data.navr?.intervals.map((period) => <p key={period}>{period}</p>)}
-              {data.navr?.images.map((src, i) => <img key={i} src={src} alt={i ? '候选局部图' : '日位移总览'} className="my-2 rounded-lg" />)}
+              {data.navr?.images.map((src, i) => <img key={i} loading="lazy" src={src} alt={i ? '候选局部图' : '日位移总览'} className="my-2 rounded-lg" />)}
               {data.navr?.limitations.map((note) => <p key={note}>{note}</p>)}
               {data.context_notes?.map((note) => <p key={note}>{note}</p>)}
             </details>
           )}
         </div>
       </div>
-      <span className="today-row-trend">{data.trend && <TrendLine values={data.trend} emphasized={data.screening === '建议调查'} />}</span>
-      <span className="today-row-change tabular-nums">
+      {data.trend && data.trend.filter((value) => value !== null).length >= 2 && (
+        <span className="today-row-trend">
+          <span className="text-xs whitespace-nowrap text-muted-foreground">90 天水平变化</span>
+          <TrendLine values={data.trend} emphasized={data.screening === '建议调查'} />
+        </span>
+      )}
+      <span className="today-row-change col-start-2 row-start-1 tabular-nums">
         {data.change && (
           <>
             <span className="text-base font-medium">{formatMillimeters(data.change.millimeters)}</span>

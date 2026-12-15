@@ -255,6 +255,18 @@
     order: 0;
   }
 }
+/* 巡检包含多行判读，曲线独占一行，给测点名称和线索留足宽度。 */
+.inspection-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  border-bottom: 1px solid var(--border);
+  padding-inline: 8px;
+}
+.inspection-row .today-row-trend {
+  grid-column: 1 / -1;
+  order: 3;
+  padding-inline-start: 18px;
+}
 .station-list {
   container-type: inline-size;
 }
