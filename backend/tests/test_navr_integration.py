@@ -51,6 +51,9 @@ class NavrTests(unittest.IsolatedAsyncioTestCase):
         vision.assert_awaited_once()
         self.assertEqual(result["state"], "partial")
         self.assertTrue(result["anchors"])
+        self.assertIn("三向有效 790 天，缺失或分量不全 10 天", result["limitations"][0])
+        self.assertLess(result["supported_days"], 790)
+        self.assertIn(f"共 {result['supported_days']} 天", result["limitations"][1])
         self.assertEqual(result["anchors"], result["intervals"])
         self.assertEqual(len(result["images"]), 2)
         for image in result["images"]:

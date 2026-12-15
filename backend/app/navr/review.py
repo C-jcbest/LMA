@@ -142,7 +142,15 @@ async def review_series(series, known_offsets=()):
     def periods(labels):
         return [window(first, stop - 1) for first, stop in runs(labels == 1)]
 
-    limits = ["仅回溯具备双侧观测支持的日期，两端及缺测时段不能据此判稳。"]
+    supported_days = np.flatnonzero(supported)
+    first, last = int(supported_days[0]), int(supported_days[-1])
+    missing = len(values) - int(observed.sum())
+    limits = [
+        f"首末三向有效观测为 {window(0, len(values) - 1)}，共 {len(values)} 天，"
+        f"其中三向有效 {int(observed.sum())} 天，缺失或分量不全 {missing} 天。",
+        f"可评估日期分布在 {window(first, last)}，共 {int(supported.sum())} 天。"
+        "可评估天数另受双侧窗口与去噪影响，两端及缺测时段不能据此判稳。",
+    ]
     if not info["seasonal_removed"]:
         limits.append("可用于拟合的日数不足，未扣除季节项。")
     result.update(
@@ -165,6 +173,10 @@ async def review_series(series, known_offsets=()):
         labels, invalid = fuse(review, candidates, anchors, supported, observed)
         for decision in review.decisions:
             item = result["candidates"][decision.candidate - 1]
+            first, last = candidates[decision.candidate - 1]
+            if not (anchors[first:last + 1] == 1).any():
+                item.update(reason="与数值锚点无交集，未纳入结果")
+                continue
             if decision.candidate in invalid:
                 item.update(reason="修正边界无效，保留数值锚点")
                 continue

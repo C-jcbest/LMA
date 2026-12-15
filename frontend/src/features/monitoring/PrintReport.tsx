@@ -254,7 +254,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
       </header>
 
       <section className="print-report-text">
-        <Streamdown mode="static" className="aui-md" components={{ img: () => null }}>{body}</Streamdown>
+        <Streamdown mode="static" controls={false} className="aui-md" components={{ img: () => null }}>{body}</Streamdown>
       </section>
 
       {cited.map(({number, step}) => {

@@ -23,9 +23,6 @@ function stationNotes(row: InspectionReport['rows'][number]) {
     if (row.navr.state !== 'insufficient') {
       notes.push('长期活动区间　' + (periods || '未检出'));
     }
-    if (row.navr.origin) {
-      notes.push('首个三向有效日 ' + row.navr.origin + '，可评估 ' + row.navr.supported_days + ' 天。');
-    }
     notes.push(...row.navr.limitations);
   }
   return [...notes, ...(row.context_notes ?? [])];

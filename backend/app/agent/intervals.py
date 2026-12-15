@@ -26,7 +26,14 @@ async def review_deformation_intervals(station_name_or_uuid, begin_time, end_tim
             return note, None
         series = await data.displacement(station, begin_time, end_time, sampling="daily")
     result = await review_series(series, known_offset_dates)
-    facts = {key: value for key, value in result.items() if key != "images"}
+    # 锚点和作图候选是中间结果，不能与最终活动区间并列引导模型解读。
+    facts = {key: result[key] for key in (
+        "station_name", "station_uuid", "begin_time", "end_time", "state", "intervals", "limitations",
+    )}
+    if result["state"] != "insufficient":
+        facts["numeric_anchor_count"] = len(result["anchors"])
+        facts["known_offsets_corrected"] = result["offset_dates"]
+        facts["spike_days"] = result["spike_days"]
     return tool_result(
         facts, display=result, kind="navr_review", observed_at=series.acquired_at,
         status="partial" if result["state"] in {"partial", "insufficient"} else "success",
