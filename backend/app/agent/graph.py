@@ -25,8 +25,9 @@ from app.beidou.client import BeidouApiError
 from app.agent.tool_protocol import ToolFailure, ToolInputError, raise_tool_validation_error
 from app.agent.tool_feedback import ToolFeedbackMiddleware
 from app.agent.context import build_context_usage
+from app.agent.skills import SkillRoutingMiddleware
 from app.agent.station_records import StationRecordsMiddleware
-from app.agent.message_context import model_messages, stamp_user_message
+from app.agent.message_context import guard_answer, model_messages, stamp_user_message
 from app.agent.summarization import create_summarization_middleware, _get_summary_model
 from app.agent.prompting import SYSTEM_PROMPT
 from app.agent.compute import compute
@@ -34,6 +35,7 @@ from app.agent.conclusions import CONCLUSIONS_TOOL_NAME, record_conclusions
 from app.agent.retry import is_transient_error
 from app.agent.models import create_chat_model, model_max_input_tokens
 from app.agent.session_tools import station_history_tool
+from app.agent.intervals import review_deformation_intervals
 from app.agent.site import inspect_site_environment
 from app.business_time import business_now
 from app.agent.tools import find_stations, get_displacement
@@ -42,7 +44,7 @@ from app.config import get_settings
 
 tools = [
     find_stations, get_displacement, query_weather, inspect_site_environment,
-    compute, record_conclusions,
+    compute, record_conclusions, review_deformation_intervals,
 ]
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,7 @@ def _on_tool_error(exc: Exception, request) -> str | None:
 
 class AgentState(BaseAgentState):
     context_usage: dict
+    correction_pending: bool
 
 
 class QueryCallLimitMiddleware(ToolCallLimitMiddleware):
@@ -121,7 +124,7 @@ class LmaMiddleware(AgentMiddleware):
         stamped = stamp_user_message(message)
         if stamped is message:
             return None
-        return {"messages": [stamped]}
+        return {"messages": [stamped], "correction_pending": False}
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime):
@@ -141,7 +144,10 @@ class LmaMiddleware(AgentMiddleware):
         return None
 
     async def awrap_model_call(self, request, handler):
-        request = request.override(messages=model_messages(request.messages))
+        projected = model_messages(request.messages)
+        if request.state.get("correction_pending"):
+            projected.append(HumanMessage(content="请更正越权判断，只报告可核查的观测和数据限制，不发预警或指令。"))
+        request = request.override(messages=projected)
         completed_model_calls = request.state.get("run_model_call_count", 0)
         if completed_model_calls >= self.model_run_limit - 1:
             final_system_message = SystemMessage(
@@ -152,6 +158,7 @@ class LmaMiddleware(AgentMiddleware):
         stamped = []
         for message in response.result:
             if message.type == "ai":
+                message = guard_answer(message, request.state["messages"])
                 metadata = {
                     **message.additional_kwargs,
                     "created_at": business_now().isoformat(timespec="seconds"),
@@ -166,7 +173,10 @@ class LmaMiddleware(AgentMiddleware):
     async def aafter_model(self, state, runtime):
         message = next(item for item in reversed(state["messages"]) if item.type == "ai")
         budget_left = state.get("run_model_call_count", 0) < self.model_run_limit
-        updates = {}
+        updates = {"correction_pending": False} if state.get("correction_pending") else {}
+        if message.additional_kwargs.get("lma_recheck") and budget_left:
+            if not state.get("correction_pending"):
+                return {"messages": [RemoveMessage(id=message.id)], "correction_pending": True, "jump_to": "model"}
         if message.invalid_tool_calls and not message.tool_calls:
             if not budget_left:
                 raise ValueError("模型在本轮预算内未能给出有效工具调用或回答")
@@ -202,16 +212,17 @@ def _validate_context_budget(max_input_tokens: int | None) -> None:
         )
 
 
-def create_lma_agent(model, *, agent_tools=None, checkpointer=None, retry_delay=None, summary_model=None, storage=None):
+def create_lma_agent(model, *, agent_tools=None, extra_tools=(), checkpointer=None, retry_delay=None, summary_model=None, storage=None):
     """生产与回归测试共用同一个官方 Agent 工厂；有存储时写入测点调查记录并启用以往结论查询。"""
     settings = get_settings()
     _validate_context_budget(model_max_input_tokens(model))
     bound_tools = list(tools if agent_tools is None else agent_tools)
+    bound_tools.extend(extra_tools)
     if storage is not None:
         bound_tools.append(station_history_tool(storage))
     for agent_tool in bound_tools:
         agent_tool.handle_validation_error = partial(
-            raise_tool_validation_error, schema_name=agent_tool.get_input_schema().__name__,
+            raise_tool_validation_error, schema_name=agent_tool.name if isinstance(agent_tool.args_schema, dict) else agent_tool.get_input_schema().__name__,
         )
     retry_options = {
         "max_retries": settings.agent_max_retries, "retry_on": is_transient_error, "on_failure": "error",
@@ -229,6 +240,7 @@ def create_lma_agent(model, *, agent_tools=None, checkpointer=None, retry_delay=
             create_summarization_middleware(
                 _get_summary_model() if summary_model is None else summary_model,
             ),
+            SkillRoutingMiddleware(),
             ModelCallLimitMiddleware(run_limit=settings.agent_model_run_limit, exit_behavior="error"),
             QueryCallLimitMiddleware(run_limit=settings.agent_tool_run_limit, exit_behavior="continue"),
             ModelRetryMiddleware(**retry_options),

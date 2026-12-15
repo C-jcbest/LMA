@@ -1,20 +1,16 @@
-import { useEffect, useMemo, useRef, type ComponentProps, type FC } from 'react';
+import { useEffect, useMemo, useRef, type FC } from 'react';
 import { createPortal } from 'react-dom';
-import { MessagePrimitive, useAuiState } from '@assistant-ui/react';
+import { useAuiState } from '@assistant-ui/react';
 import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
-import { MarkdownText } from '@/components/markdown-text';
+import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
-import { evidenceNumbers, withoutEchoedEvidenceMarkers } from './evidence-cards';
 import { mapContentOf } from './EvidenceCards';
 import {
-  buildSteps,
-  collectStations,
+  type investigationReport,
   evidenceDescription,
-  findConclusions,
-  investigationStatusLabel,
   type InvestigationStep,
   type StationEvidence,
 } from './investigation';
@@ -25,7 +21,6 @@ import {
   dailyRainfallWithin,
   displacementBasis,
   displacementBasisLabel,
-  seriesLabel,
   type ChartColors,
 } from './timeline';
 
@@ -81,14 +76,6 @@ function dataCutoffOf(envelope: ToolArtifactEnvelope): string | null {
       return null;
   }
 }
-
-const PrintCitation: FC<ComponentProps<'a'> & { numbers: Map<string, number> }> = ({ href, children, numbers, ...props }) => {
-  if (!href?.startsWith('#evidence-')) {
-    return <a {...props} href={href}>{children}</a>;
-  }
-  const number = numbers.get(href.slice('#evidence-'.length));
-  return number ? <sup className="print-citation">[{number}]</sup> : null;
-};
 
 const PrintSeriesChart: FC<{ station: StationEvidence | undefined; data: GnssArtifactData }> = ({ station, data }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -195,24 +182,18 @@ interface Figure {
   data: GnssArtifactData;
 }
 
-const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone }) => {
-  const reportRef = useRef<HTMLElement>(null);
-  const parts = useAuiState((state) => state.message.parts);
-  const createdAt = useAuiState((state) => state.message.createdAt);
-  const title = useAuiState((state) => state.threads.threadItems.find((item) => item.id === state.threads.mainThreadId)?.title);
-  const stations = useMemo(() => collectStations(parts), [parts]);
-  const steps = useMemo(() => buildSteps(parts, stations), [parts, stations]);
-  const conclusions = findConclusions(parts);
-  const text = withoutEchoedEvidenceMarkers(parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n'));
-  const numbers = useMemo(() => evidenceNumbers(text), [text]);
-  const conclusionsByStation = useMemo(
-    () => new Map((conclusions?.stations ?? []).map((item) => [item.station_uuid, { status: item.status, reason: item.reason }])),
-    [conclusions],
-  );
+type PrintProps = {
+  report: ReturnType<typeof investigationReport> & { question?: string };
+  onDone: (error?: boolean) => void;
+};
 
-  const cited = [...numbers]
-    .map(([id, number]) => ({ number, step: steps.find((step) => step.evidenceId === id) }))
-    .filter((item): item is { number: number; step: InvestigationStep } => Boolean(item.step?.envelope));
+const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
+  const reportRef = useRef<HTMLElement>(null);
+  const createdAt = useAuiState((state) => state.message.createdAt);
+  const { cited, stations: conclusions, body, question } = report;
+  const stations = report.evidenceStations;
+  const conclusionsByStation = new Map(conclusions.map((item) => [item.station_uuid, item]));
+  const showMap = stations.filter((station) => station.coordinates).length > 1;
   const figures: Figure[] = cited.flatMap(({ number, step }) => (
     step.envelope?.kind === 'gnss_series' && step.state === 'complete' ? [{ number, step, data: step.envelope.data }] : []
   ));
@@ -233,27 +214,25 @@ const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone 
     return () => controller.abort();
   }, [onDone]);
 
-  const citationComponents = useMemo(() => ({
-    a: (props: ComponentProps<'a'>) => <PrintCitation {...props} numbers={numbers} />,
-  }), [numbers]);
-
   return (
     <article ref={reportRef} className="print-report-body">
       <header className="print-report-header">
-        <h1>{title || '调查材料'}</h1>
+        <h1>监测调查报告</h1>
+        {question && <p className="print-question">{question}</p>}
         <dl>
           {cutoffs[0] && <><dt>位移数据截止</dt><dd>{cutoffs[0]}</dd></>}
           {cutoffs[1] && <><dt>天气历史截止</dt><dd>{cutoffs[1]}</dd></>}
           {createdAt && <><dt>回答生成</dt><dd>{formatTime(new Date(createdAt))}</dd></>}
           <dt>导出</dt><dd>{formatTime(new Date())}</dd>
         </dl>
-        {conclusions && conclusions.stations.length > 0 && (
+        {conclusions.length > 0 && (
           <ul className="print-report-status">
-            {conclusions.stations.map((item) => (
+            {conclusions.map((item) => (
               <li key={item.station_uuid}>
                 <span className="print-dot" style={{ background: STATUS_COLORS[item.status] ?? UNKNOWN_COLOR }} />
-                <b>{item.station_name}</b>　{investigationStatusLabel(item.status)}
-                {item.begin_time && item.end_time && <span className="print-muted">　{item.begin_time.slice(0, 10)} 至 {item.end_time.slice(0, 10)}</span>}
+                <b>{item.station_name}</b>　{item.status}
+                {item.begin_time && item.end_time && <span className="print-muted">　{item.begin_time.slice(0, 16)} 至 {item.end_time.slice(0, 16)}</span>}
+                <p>{item.reason}</p>
               </li>
             ))}
           </ul>
@@ -261,16 +240,23 @@ const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone 
       </header>
 
       <section className="print-report-text">
-        <MessagePrimitive.Parts components={{
-          Text: () => <MarkdownText components={citationComponents} preprocess={withoutEchoedEvidenceMarkers} defer={false} />,
-          tools: { Fallback: () => null },
-        }} />
+        <Streamdown mode="static" className="aui-md" components={{ img: () => null }}>{body}</Streamdown>
       </section>
 
-      {(figures.length > 0 || stations.some((station) => station.coordinates)) && (
+      {cited.map(({number, step}) => {
+        if (step.envelope?.kind !== 'navr_review') return null;
+        const review = step.envelope.data;
+        return review.images.map((src, i) => (
+          <figure key={step.toolCallId + i}>
+            <img src={src} alt={i ? '局部窗口' : '日位移总览'} />
+            <figcaption>依据 [{number}]　{review.station_name} · {i ? '候选局部图' : '日位移总览'}，第 0 天为 {review.origin}。阴影为候选范围。</figcaption>
+          </figure>
+        ));
+      })}
+      {(figures.length > 0 || showMap) && (
         <section className="print-report-figures">
           <h2>附图</h2>
-          {stations.some((station) => station.coordinates) && (
+          {showMap && (
             <figure>
               <PrintStationMap stations={stations} conclusions={conclusionsByStation} />
               <figcaption>测点位置与最新水平位移方向示意（北向上，箭头长度为相对示意，灰点为同组测点）。</figcaption>
@@ -280,7 +266,7 @@ const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone 
             <figure key={step.toolCallId}>
               <PrintSeriesChart station={stations.find((station) => station.id === step.stationId)} data={data} />
               <figcaption>
-                依据 [{number}]　{data.station_name}　{seriesLabel(data)}；
+                依据 [{number}]　{data.station_name}　{data.begin_time.slice(0,16)} 至 {data.end_time.slice(0,16)}；
                 {displacementBasis(data) === 'fixed' ? '相对平台固定参考的累计位移' : displacementBasisLabel(data)}
                 {data.summary.gaps.length > 0 ? `；缺测 ${data.summary.gaps.length} 段` : ''}
                 {lastObservation(data) ? `；最后观测 ${lastObservation(data)}` : ''}。
@@ -294,17 +280,9 @@ const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone 
         <section className="print-report-evidence">
           <h2>依据说明</h2>
           <ol>
-            {cited.map(({ number, step }) => {
-              const envelope = step.envelope!;
-              const sources = (envelope.sources ?? []).map((source) => source.name || source.provider).filter(Boolean);
-              return (
-                <li key={step.toolCallId} value={number}>
-                  <p>{evidenceDescription(step)}</p>
-                  {sources.length > 0 && <p className="print-muted">来源：{sources.join('、')}</p>}
-                  {(envelope.limitations ?? []).map((limitation) => <p key={limitation} className="print-muted">{limitation}</p>)}
-                </li>
-              );
-            })}
+            {cited.map(({ number, step }) => (
+              <li key={step.toolCallId}><p>[{number}]　{evidenceDescription(step)}</p></li>
+            ))}
           </ol>
         </section>
       )}
@@ -312,9 +290,9 @@ const PrintReportContent: FC<{ onDone: (error?: boolean) => void }> = ({ onDone 
   );
 };
 
-export const PrintReport: FC<{ onDone: (error?: boolean) => void }> = ({ onDone }) => createPortal(
+export const PrintReport: FC<PrintProps> = (props) => createPortal(
   <div className="print-report" aria-hidden>
-    <PrintReportContent onDone={onDone} />
+    <PrintReportContent {...props} />
   </div>,
   document.body,
 );

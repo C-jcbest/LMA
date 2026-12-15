@@ -101,6 +101,7 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
           {station.trend.length > 0 && <span className="today-trend-label">90 天水平变化</span>}
           <TrendLine values={station.trend} emphasized />
         </span>
+        {!change && <span className="today-row-change text-muted-foreground" aria-label="净变化未知">—</span>}
         {change && (
           <span className="today-row-change text-base font-medium tabular-nums">
             <span className="block text-xs font-normal text-muted-foreground">
@@ -177,8 +178,8 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
 
   return (
     <section aria-label="今日" className="aui-thread-welcome-root today mb-8">
-      <h1 className="text-xl leading-snug font-semibold text-balance sm:text-2xl">{headline}</h1>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
+      <h1 className="text-2xl tracking-tight leading-snug font-semibold text-balance sm:text-3xl">{headline}</h1>
+      <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-muted-foreground">
         {latest?.inspection && (
           <time dateTime={latest.inspection.finished_at} className={cn('w-full tabular-nums sm:w-auto', historical && 'font-medium text-foreground')}>
             上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
@@ -189,11 +190,11 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
         )}
         <Button
           type="button"
-          variant={hasResults && !historical ? 'ghost' : 'outline'}
+          variant="default"
           size="sm"
           disabled={isRunning || isStarting || isLoading}
           onClick={start}
-          className={cn(hasResults && !historical && '-ms-2 text-muted-foreground')}
+          className="min-h-9 rounded-full px-4 sm:ms-auto"
         >
           <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting) && 'animate-spin')} aria-hidden />
           {startLabel}
@@ -217,7 +218,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
             variant="ghost"
             size="sm"
             onClick={onOpenScopedInspection}
-            className="text-muted-foreground hover:text-foreground"
+            className="min-h-9 rounded-full px-4 text-foreground"
           >
             <SlidersHorizontalIcon className="size-3.5" aria-hidden />
             按范围巡检
@@ -260,7 +261,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
       )}
 
       {needsLook.length > 0 && (
-        <ul aria-label="建议调查的测点" className="mt-5 -mx-3 divide-y border-y">
+        <ul aria-label="建议调查的测点" className="mt-7 divide-y border-b">
           <li aria-hidden className="today-row today-columns text-xs text-muted-foreground">
             <span className="ps-4.5">测点与线索</span>
             <span className="text-center">90 天水平变化</span>
@@ -276,7 +277,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
         <button
           type="button"
           onClick={goStations}
-          className="group/all mt-5 flex min-h-12 w-full flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-muted/50 px-4 py-2 text-start text-sm text-muted-foreground transition hover:bg-muted active:scale-99 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="group/all mt-2 flex min-h-12 w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg px-3 py-2 text-start text-sm text-muted-foreground transition hover:bg-muted active:scale-99 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           {quietCount > 0 && (
             <span className="inline-flex items-center gap-2"><StatusDot status="未见明显变化" />{quietCount} 个未见明显变化</span>
@@ -287,7 +288,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
           {unscreenedCount > 0 && (
             <span>另有 {unscreenedCount} 个未参与上次巡检</span>
           )}
-          <span className="group-hover/all:text-foreground ms-auto inline-flex items-center gap-1">
+          <span className="text-foreground ms-auto inline-flex items-center gap-1 font-medium">
             全部测点<ArrowRightIcon className="size-3.5" aria-hidden />
           </span>
         </button>

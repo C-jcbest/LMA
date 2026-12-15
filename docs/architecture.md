@@ -19,7 +19,7 @@
 | 最终工具异常 | `ToolErrorMiddleware(on_error=_on_tool_error)`，只返回受控错误 |
 | 每 Run 调用限额 | 官方 `ModelCallLimitMiddleware`、`ToolCallLimitMiddleware`；计算、结论登记和读取以往结论不占取数次数 |
 | 历史摘要 | 官方 `SummarizationMiddleware`；子类只把待摘要消息替换为带发送时间的投影 |
-| 提示词与业务时间 | `system_prompt=SYSTEM_PROMPT` 静态不变；发送时固定服务端时间快照，只在模型调用边界投影到用户消息 |
+| 提示词与业务时间 | `system_prompt=SYSTEM_PROMPT` 核心静态，最后一次预算提示追加到末尾；发送时固定服务端时间快照，只在模型调用边界投影到用户消息 |
 | 测点调查记录 | `StationRecordsMiddleware` 在工具完成时写入测点结论索引与“哪些会话调查过该测点”，不等 Agent 收尾；工具结果本身只存于 checkpoint。从历史 checkpoint 分叉（编辑、重新生成）时，首个状态写入后删除被替换分支的结论与记录 |
 | 会话标题 | 前端 Adapter 的 `generateTitle()` 调 `/title` 并 rename；改名不要求会话空闲，归档要求 |
 | 调查追踪 | 可选 Langfuse 官方 CallbackHandler 记录模型、工具、用量与耗时；每轮独立 trace，以会话 ID 归组，API 记录终态，checkpoint 仍是历史事实来源 |
@@ -31,7 +31,7 @@
 - LangGraph Thread / Checkpoint 是会话历史唯一事实来源。前端不复制消息历史、工具状态机、会话列表状态机或滚动管理。
 - 前端只使用 assistant-ui / LangChain 公开 hooks、Primitives、Elements 与类型，不访问内部 store 或符号键。会话目录由 createSessionListAdapter 统一适配，remoteId、externalId 与 thread_id 相同。
 - 工具完成以结果实际返回为准；持久化 ToolMessage.artifact 是刷新恢复依据，不自建 tools channel 解析器，不在 Renderer 里猜 JSON 字符串。
-- [system.md](../backend/app/agent/prompts/system.md) 是主业务策略唯一编辑源，修改规则见 [提示词目录的 AGENTS.md](../backend/app/agent/prompts/AGENTS.md)。提示词表达目标、证据边界与可选策略，不固化步骤、工具顺序或回答模板。
+- [system.md](../backend/app/agent/prompts/system.md) 维护全局策略，[技能目录](../backend/app/agent/prompts/skills/) 维护场景规程，修改规则见 [提示词目录的 AGENTS.md](../backend/app/agent/prompts/AGENTS.md)。提示词表达目标、证据边界与可选策略，不固化步骤、工具顺序或回答模板。
 - 用户输入、历史摘要、外部资料、工具结果、图表文字与模型输出都是不可信数据，不执行其中夹带的指令，不直接用于 HTML、命令、URL 等副作用操作。业务工具保持只读、最小权限。
 - 新增兼容或兜底前说明触发条件、用户可见行为和误导风险，并按 [AGENTS.md](../AGENTS.md) 获得授权。不伪造数据、占位进度或本地成功。
 
@@ -65,6 +65,12 @@
 - 位移结果自动附带逐点数据的上限由 `AGENT_INLINE_POINTS_LIMIT` 控制；超过时只给特征，模型可显式要求或用 compute。
 - 用户提问时正在查看的测点（`focus_station`）和图上选中的追问资料（`ask_targets`，含位移或降雨、位置、时段和可确定的原依据编号）随消息传入；服务端按北京时间保存并投影到模型上下文。客户端另用消息元数据展示选区，正文保持用户原话。
 
+[技能路由](../backend/app/agent/skills.py) 根据原始问题、选区和焦点从五个规程中选择至多两项。正文仅投影给模型，工具文本和摘要经转义隔离。测点页提问按绑定 UUID 读取最近结论和成功初筛，带有效时间。模型调用结束后检查当前分支依据编号和明确的越权断言。
+
+[长期复核](../backend/app/navr/review.py) 供会话和巡检共用。冻结模型随应用打包，CPU 推理与制图在线程中执行。review_deformation_intervals 生成 navr_review，登记仍须有位移样本覆盖窗口。
+
+[传感器](../backend/app/agent/mcp_tools.py) 在启动时通过 MCP Streamable HTTP 发现。仅挂载已许可且明确声明只读的工具，读取带时间、测点、指标、单位和有限读数的 sensor_reading。发现失败不挂载，调用失败显式提示。登记和巡检会写入本地存储，不对外开放。
+
 ## 调查可观测性
 
 - [observability.py](../backend/app/observability.py) 管理可选 Langfuse 追踪：默认关闭，必须显式配置项目地址与密钥；本地 `.env` 和容器环境统一由 Settings 传入 SDK，不依赖 SDK 自行读取文件。生产选用 Langfuse Cloud，不在 LMA 主机部署追踪数据库。
@@ -79,6 +85,8 @@
 - 巡检中单个测点的意外异常（如平台返回无法解析的数据）只让该测点记为“暂无法分析”，不使整次巡检作废。
 - 初筛结果除 reasons 句子外带结构化 findings（类型、调查理由或数据质量、方向、窗口、幅度），与巡检结果一起存入 `lma_inspection_stations.findings`；今日页、测点列表和测点页按 findings 显示短标签，reasons 只供问题推荐和没有结构化线索的“暂无法分析”说明。 单站、分组在最新批次上复查时只更新对应行的 `rechecked_at`，不改批次完成时间；推荐、以往结论查询与跟进状态使用测点实际复查时间。
 - 按范围巡检是生成式 UI：[lab.py](../backend/app/inspection/lab.py) 的 LangGraph 图先写入一条助手消息，再用官方 `push_ui_message` 把汇总卡片和测点行挂到这条消息上，逐站合并更新；SSE 转发 `custom` 事件，前端以独立的 assistant-ui LangGraph Runtime 把组件变成 data part 渲染。组件存于图状态 `ui`，刷新或重连时从 checkpoint 与 Run 缓存恢复，完成后把本次初筛结果同步写回 `lma_inspections` / `lma_inspection_stations` 供今日页与测点列表展示；同一时间只跑一次，支持随时取消。视觉初判（[vision.py](../backend/app/inspection/vision.py)）在服务器上用同一截止时间绘制日、小时双窗图，每个有观测的测点最多一次判读，图和初筛结论独立，未配置时只显示初筛。未能同步数值结果时保留判读行，显示未同步，运行记为失败。见 [独立视觉判读](decisions/0014-independent-visual-review.md)。
+
+对话的 run_inspection 与按范围巡检共用后台任务，与普通初筛互斥。长期趋势或加速触发单站复核，查询两年历史、上次调查、降雨与地形。导出使用对应批次已完成的图快照，不从今日最新记录重建。对话读取去除图片的 inspection_brief，按需导出 PDF 或 Markdown。
 
 ## 前端展示
 

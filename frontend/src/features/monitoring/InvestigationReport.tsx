@@ -7,7 +7,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from 'cn';
 import type { ConclusionsArtifactData } from '@/types/envelope';
 import {
-  answerToMarkdown,
+  investigationReport,
   collectStations,
   findConclusions,
   investigationStatusLabel,
@@ -99,7 +99,17 @@ export const AnswerActions: FC = () => {
   const threadTitle = useAuiState((state) =>
     state.threads.threadItems.find((item) => item.id === state.threads.mainThreadId)?.title);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
-  const markdown = answerToMarkdown(parts);
+  const messages = useAuiState((state) => state.thread.messages);
+  const messageId = useAuiState((state) => state.message.id);
+  const report = useMemo(() => {
+    const index = messages.findIndex((item) => item.id === messageId);
+    const previous = messages.slice(0, Math.max(0, index));
+    const history = previous.filter((m) => m.role === 'assistant').map((m) => [...m.content]);
+    const question = previous.reverse().find((m) => m.role === 'user')?.content
+      .flatMap((item) => item.type === 'text' ? [item.text] : []).join(' ').trim();
+    return { ...investigationReport(parts, history), question };
+  }, [messages, messageId, parts]);
+  const { markdown } = report;
   const [isPrinting, setIsPrinting] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
   const finishPrinting = useCallback((error = false) => {
@@ -109,7 +119,12 @@ export const AnswerActions: FC = () => {
 
   const download = () => {
     const filename = sanitizeFilename(threadTitle && threadTitle !== '新会话' ? threadTitle : '') || '调查回答';
-    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+    const sections = ['# 监测调查报告', report.question, markdown];
+    if (report.stations.length && report.body) {
+      sections.push('## 登记结论', ...report.stations.map((station) =>
+        station.station_name + ' · ' + station.status + '（' + station.begin_time + ' 至 ' + station.end_time + '）\n\n' + station.reason));
+    }
+    const url = URL.createObjectURL(new Blob([sections.filter(Boolean).join('\n\n')], { type: 'text/markdown;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `${filename}.md`;
@@ -138,7 +153,7 @@ export const AnswerActions: FC = () => {
         {isPrinting ? <Loader2Icon className="animate-spin" /> : <FileTextIcon />}
       </TooltipIconButton>
       {exportFailed && <span role="alert" className="text-xs text-destructive">PDF 未能导出，请重试</span>}
-      {isPrinting && <PrintReport onDone={finishPrinting} />}
+      {isPrinting && <PrintReport report={report} onDone={finishPrinting} />}
     </>
   );
 };

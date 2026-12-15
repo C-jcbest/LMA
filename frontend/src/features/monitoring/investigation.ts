@@ -9,7 +9,7 @@ import type {
 } from '@/types/envelope';
 import { decodeToolArtifact, isToolFeedback } from './artifacts';
 import { validCoordinates } from './coordinates';
-import { evidenceNumbers, withoutEchoedEvidenceMarkers } from './evidence-cards';
+import { citedEvidenceIds, withoutEchoedEvidenceMarkers } from './evidence-cards';
 
 interface ToolPresentation {
   kind?: ToolArtifactKind;
@@ -23,6 +23,18 @@ interface ToolPresentation {
 export const CONCLUSIONS_TOOL_NAME = 'record_conclusions';
 
 const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
+  run_inspection: {
+    kind: 'inspection_brief', running: '正在巡检…', complete: '已完成巡检', failed: '巡检未完成',
+    cancelled: '已停止巡检', emptyNotice: '范围内没有移动站。',
+  },
+  review_deformation_intervals: {
+    kind: 'navr_review', running: '正在复核长期形变…', complete: '已复核长期形变', failed: '未能复核长期形变',
+    cancelled: '已取消复核', emptyNotice: '有效观测不足。',
+  },
+  sensor: {
+    kind: 'sensor_reading', running: '正在读取传感器…', complete: '已获取传感器观测', failed: '未取得观测',
+    cancelled: '已停止查询', emptyNotice: '没有可用观测。',
+  },
   find_stations: {
     kind: 'station_list',
     running: '正在查询监测点…',
@@ -89,7 +101,7 @@ const UNKNOWN_TOOL_PRESENTATION: ToolPresentation = {
 };
 
 const presentationOf = (toolName: string) =>
-  TOOL_PRESENTATIONS[toolName] ?? UNKNOWN_TOOL_PRESENTATION;
+  TOOL_PRESENTATIONS[toolName.startsWith("sensor_") ? "sensor" : toolName] ?? UNKNOWN_TOOL_PRESENTATION;
 
 type Located<K extends ToolArtifactKind> = ToolArtifactEnvelopeFor<K> & { toolCallId: string };
 
@@ -277,7 +289,7 @@ const stepStateOf = (part: ToolPart, envelope: ToolArtifactEnvelope | undefined)
   return status.type === 'complete' ? 'complete' : 'running';
 };
 
-const INLINE_KINDS = new Set(['station_list', 'weather', 'computation']);
+const INLINE_KINDS = new Set(['station_list', 'weather', 'computation', 'inspection_brief', 'sensor_reading', 'navr_review']);
 
 export function findCitedTool(parts: readonly { type: string }[], id: string) {
   for (const part of parts) {
@@ -406,6 +418,16 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
     details.push(`查询未完成：${envelope.error.message}`);
   }
   switch (envelope.kind) {
+    case 'navr_review':
+      details.push(envelope.data.station_name, envelope.data.begin_time + ' 至 ' + envelope.data.end_time,
+        '长期形变复核', ...envelope.data.intervals);
+      break;
+    case 'inspection_brief':
+      details.push(envelope.data.label, envelope.data.cutoff, '建议调查 ' + envelope.data.attention + ' 个');
+      break;
+    case 'sensor_reading':
+      details.push(envelope.data.station_name, envelope.data.metric, envelope.data.value + ' ' + envelope.data.unit);
+      break;
     case 'acquisition_failure':
       details.push(envelope.data.station_name, envelope.data.message);
       if (envelope.data.begin_time && envelope.data.end_time) {
@@ -508,38 +530,63 @@ export function splitAnswerParts(
   return { foldedIndexes, narrationNotes, firstAnswerTextIndex };
 }
 
-export function answerToMarkdown(parts: readonly PartState[]): string {
-  const steps = buildSteps(parts, collectStations(parts));
+export function investigationReport(parts: readonly PartState[], history: readonly { type: string }[][] = []) {
   const conclusions = findConclusions(parts);
-  const { foldedIndexes } = splitAnswerParts(parts, false);
+  const { foldedIndexes } = splitAnswerParts(parts);
   const text = withoutEchoedEvidenceMarkers(
     parts.flatMap((part, index) => (part.type === 'text' && !foldedIndexes.has(index) ? [part.text] : [])).join('\n\n'),
   ).trim();
-  if (!text) {
-    return conclusions ? conclusionsToMarkdown(conclusions) : '';
+  const ids = new Set(citedEvidenceIds(text));
+  const available = new Map<string, InvestigationStep | null>();
+  const sources = new Map<string, ToolCallLike>();
+  // 仅沿当前可见分支回查。历史消息的工具没有实时运行状态。
+  for (const turn of [...history, parts]) {
+    for (const part of turn) {
+      if (!isToolCall(part)) continue;
+      const envelope = decodeToolPart(part);
+      const id = envelope?.evidence_id;
+      if (!envelope || !id || !ids.has(id)) continue;
+      const step: InvestigationStep = {
+        toolCallId: part.toolCallId, evidenceId: id, envelope,
+        state: envelope.status === 'error' ? 'failed' : 'complete',
+        stationId: stationUuidOf(envelope) ?? undefined,
+        label: presentationOf(part.toolName).complete, detail: stepDetail(envelope),
+      };
+      available.set(id, available.has(id) ? null : step);
+      sources.set(id, part);
+    }
   }
-  const numbers = evidenceNumbers(text);
-  const cited = new Map<string, number>();
-  const body = text.replace(/\[([^\]]+)\]\(#evidence-([A-Za-z0-9]+)\)/g, (_match, label: string, id: string) => {
-    const step = steps.find((item) => item.evidenceId === id && hasRetainedEvidence(item));
-    if (!step) {
-      return '（原始依据未随本次结果提供）';
-    }
-    if (!cited.has(id)) {
-      cited.set(id, numbers.get(id)!);
-    }
-    return `[${cited.get(id)}]`;
+  const cited: {number: number; step: InvestigationStep}[] = [];
+  const numbers = new Map<string, number>();
+  for (const id of ids) {
+    const step = available.get(id);
+    if (!step) continue;
+    const number = cited.length + 1;
+    numbers.set(id, number);
+    cited.push({ number, step });
+  }
+  const body = text.replace(/\[([^\]]+)\]\(#evidence-([A-Za-z0-9]+)\)/g, (_match, _label, id: string) => {
+    const number = numbers.get(id);
+    return number ? '[' + number + ']' : '（原始依据未随本次结果提供）';
   });
+  const stations = conclusions ? orderedConclusions(conclusions) : [];
   const sections: string[] = [];
-  if (conclusions && conclusions.stations.length > 0) {
-    const statuses = orderedConclusions(conclusions)
-      .map((station) => `${station.station_name}：${investigationStatusLabel(station.status)}`);
-    sections.push(`测点状态：${statuses.join('；')}`);
+  if (stations.length && body) {
+    sections.push('测点状态：' + stations.map((s) => s.station_name + '：' + investigationStatusLabel(s.status)).join('；'));
   }
-  sections.push(body);
-  if (cited.size > 0) {
-    const evidence = [...cited].map(([id, number]) => `[${number}] ${evidenceDescription(steps.find((step) => step.evidenceId === id))}`);
-    sections.push(`## 依据\n\n${evidence.join('\n\n')}`);
+  if (body) {
+    sections.push(body);
+  } else if (conclusions) {
+    sections.push(conclusionsToMarkdown(conclusions));
   }
-  return sections.join('\n\n');
+  if (cited.length) {
+    const descriptions = cited.map(({ number, step }) => '[' + number + '] ' + evidenceDescription(step));
+    sections.push('## 依据\n\n' + descriptions.join('\n\n'));
+  }
+  const evidenceStations = collectStations([...numbers.keys()].map((id) => sources.get(id)!));
+  return { body, cited, stations, evidenceStations, markdown: sections.join('\n\n') };
+}
+
+export function answerToMarkdown(parts: readonly PartState[]): string {
+  return investigationReport(parts).markdown;
 }

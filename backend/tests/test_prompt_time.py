@@ -285,7 +285,13 @@ class PromptTimeTests(unittest.TestCase):
     def test_formal_prompt_files_are_the_only_sources(self):
         repo_root = Path(__file__).resolve().parents[2]
         prompt_dir = repo_root / "backend" / "app" / "agent" / "prompts"
-        self.assertEqual(SYSTEM_PROMPT, (prompt_dir / "system.md").read_text(encoding="utf-8"))
+        from app.agent.skills import SKILLS
+
+        core = (prompt_dir / "system.md").read_text(encoding="utf-8")
+        self.assertTrue(SYSTEM_PROMPT.startswith(core))
+        for skill in SKILLS:
+            self.assertIn(skill.name, SYSTEM_PROMPT[len(core):])
+            self.assertNotIn(skill.body, SYSTEM_PROMPT)
         self.assertNotIn("{{CURRENT_TIME}}", SYSTEM_PROMPT)
 
     def test_clock_is_aware(self):

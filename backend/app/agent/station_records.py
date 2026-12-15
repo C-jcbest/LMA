@@ -4,6 +4,7 @@
 从历史 checkpoint 分叉时由接口层清理被替换分支的索引。
 """
 import asyncio
+import json
 
 import anyio
 from langchain.agents.middleware import AgentMiddleware
@@ -57,6 +58,16 @@ class StationRecordsMiddleware(AgentMiddleware):
             await _finish_short_write(self.storage.record_station_mentions(
                 session_id, str(question.id), question.text[:300], {focus["station_uuid"]: focus["station_name"]},
             ))
+            history = await self.storage.station_history(focus["station_uuid"])
+            if history["conclusions"] or history["latest_inspection"]:
+                snapshot = {
+                    "conclusions": history["conclusions"][:1],
+                    "latest_inspection": history["latest_inspection"],
+                }
+                context = dict(question.additional_kwargs["lma_context"])
+                context["station_history"] = json.loads(json.dumps(snapshot, default=str))
+                kwargs = {**question.additional_kwargs, "lma_context": context}
+                return {"messages": [question.model_copy(update={"additional_kwargs": kwargs})]}
         return None
 
     async def awrap_tool_call(self, request, handler):

@@ -137,7 +137,8 @@ class SessionStorage:
     async def record_station_mentions(self, session_id: str, anchor_id: str, question: str, stations: dict[str, str]) -> None:
         async with self.pool.connection() as connection:
             async with connection.transaction():
-                for station_uuid, station_name in stations.items():
+                # 并行对比工具可能以相反顺序写入同一批站，统一加锁顺序。
+                for station_uuid, station_name in sorted(stations.items()):
                     await connection.execute(
                         """INSERT INTO lma_station_records(session_id,anchor_id,station_uuid,station_name,question)
                            VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",

@@ -19,3 +19,8 @@ psycopg[binary,pool]==3.3.3
 pandas==3.0.6
 
 matplotlib==3.11.1
+numpy>=2.2,<3
+xgboost-cpu==3.0.2; sys_platform == "linux"
+xgboost==3.0.2; sys_platform != "linux"
+PyYAML==6.0.5
+mcp==1.30.0

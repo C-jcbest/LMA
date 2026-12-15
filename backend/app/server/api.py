@@ -22,6 +22,9 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sse_starlette import EventSourceResponse
 
+from app.agent.mcp_tools import discover_sensors
+from app.agent.tool_protocol import ToolFailure
+from app.inspection.report import inspection_tool, report_from_state
 from app.agent.graph import _get_llm, create_lma_agent
 from app.agent.message_context import ASK_TARGETS_KEY
 from app.agent.title import generate_title
@@ -333,8 +336,14 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             storage = SessionStorage(pool)
             await storage.interrupt_previous_runs()
             checkpointer = AsyncPostgresSaver(pool)
-            factory = agent_factory or (lambda saver, records: create_lma_agent(_get_llm(), checkpointer=saver, storage=records))
-            app.state.agent = factory(checkpointer, storage)
+            if agent_factory:
+                app.state.agent = agent_factory(checkpointer, storage)
+            else:
+                sensors = await discover_sensors(settings.mcp_external_servers)
+                app.state.agent = create_lma_agent(
+                    _get_llm(), checkpointer=checkpointer, storage=storage,
+                    extra_tools=[inspection_tool(inspect_from_chat), *sensors],
+                )
             app.state.lab = build_lab_graph(platform_client_factory, checkpointer, storage=storage)
             app.state.storage = storage
             app.state.checkpointer = checkpointer
@@ -471,7 +480,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
     @app.post("/inspections", status_code=202)
     async def start_inspection():
         async with inspection_start_lock:
-            if active_inspections:
+            if active_inspections or active_lab_runs:
                 raise HTTPException(409, "巡检正在进行，请等待完成。")
             inspection_id = str(uuid4())
             await app.state.storage.start_inspection(inspection_id)
@@ -813,25 +822,52 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             control.finished.set()
             control.close()
 
+    async def start_lab_run(key: str, scope: dict, question: HumanMessage, *, from_chat=False):
+        async with inspection_start_lock:
+            if active_lab_runs or active_inspections:
+                raise HTTPException(409, "已有巡检在进行，请等待完成或先停止。")
+            if from_chat:
+                await app.state.storage.create_lab_inspection(key)
+            control = ActiveRun(id=str(uuid4()), project=project_lab_state)
+            labels = {"all": "全部测点", "group": "按组巡检", "station": "单站巡检"}
+            await app.state.storage.start_lab_inspection(key, labels[scope["kind"]])
+            active_lab_runs[key] = control
+            graph_input = {"messages": [question], "scope": scope}
+            control.task = asyncio.create_task(execute_lab_run(control, key, graph_input))
+            return control
+
+    async def inspect_from_chat(scope):
+        key = str(uuid4())
+        try:
+            control = await start_lab_run(key, scope, HumanMessage(content="巡检"), from_chat=True)
+        except HTTPException as exc:
+            raise ToolFailure(exc.detail) from exc
+        try:
+            await control.finished.wait()
+        except asyncio.CancelledError:
+            control.stop_requested = True
+            if control.cancel_scope:
+                control.cancel_scope.cancel()
+            raise
+        return report_from_state(key, control.latest_values or {})
+
+    @app.get("/lab/inspections/{inspection_id}/report")
+    async def inspection_report(inspection_id: UUID):
+        record = await require_lab_inspection(inspection_id)
+        if record["status"] != "success":
+            raise HTTPException(409, "巡检未完成。")
+        key = str(inspection_id)
+        snapshot = await app.state.lab.aget_state(graph_config(key))
+        return report_from_state(key, snapshot.values)
+
     @app.post("/lab/inspections/{inspection_id}/runs")
     async def stream_lab_run(inspection_id: UUID, body: LabRunInput):
         await require_lab_inspection(inspection_id)
-        key = str(inspection_id)
-        if active_lab_runs:
-            raise HTTPException(409, "已有巡检在进行，请等待完成或先停止。")
-        control = ActiveRun(id=str(uuid4()), project=project_lab_state)
-        active_lab_runs[key] = control
-        try:
-            user = body.messages[0]
-            scope = body.scope.model_dump(exclude_none=True)
-            labels = {"all": "全部测点", "group": "按组巡检", "station": "单站巡检"}
-            await app.state.storage.start_lab_inspection(key, labels[body.scope.kind])
-            graph_input = {"messages": [HumanMessage(id=user.id, content=user.content)], "scope": scope}
-            queue = control.subscribe(catch_up=False)
-            control.task = asyncio.create_task(execute_lab_run(control, key, graph_input))
-        except BaseException:
-            active_lab_runs.pop(key, None)
-            raise
+        user = body.messages[0]
+        control = await start_lab_run(
+            str(inspection_id), body.scope.model_dump(exclude_none=True), HumanMessage(id=user.id, content=user.content),
+        )
+        queue = control.subscribe(catch_up=True)
         return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
 
     return app

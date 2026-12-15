@@ -2,6 +2,9 @@
 export type ToolArtifactKind =
   | 'acquisition_failure'
   | 'conclusions'
+  | 'navr_review'
+  | 'inspection_brief'
+  | 'sensor_reading'
   | 'computation'
   | 'station_list'
   | 'gnss_series'
@@ -255,6 +258,9 @@ export interface ComputationArtifactData {
 export interface ArtifactDataByKind {
   acquisition_failure: { station_uuid?: string; station_name: string; requested_station: string; begin_time?: string; end_time?: string; message: string };
   conclusions: ConclusionsArtifactData;
+  navr_review: NavrData;
+  inspection_brief: InspectionReport;
+  sensor_reading: { station_name: string; observed_at: string; metric: string; value: number; unit: string };
   computation: ComputationArtifactData;
   station_list: StationListArtifactData;
   gnss_series: GnssArtifactData;
@@ -277,3 +283,38 @@ export type ToolArtifactEnvelopeFor<K extends ToolArtifactKind> = {
 export type ToolArtifactEnvelope = {
   [K in ToolArtifactKind]: ToolArtifactEnvelopeFor<K>;
 }[ToolArtifactKind];
+
+export interface NavrData {
+  station_name: string;
+  station_uuid: string;
+  begin_time: string;
+  end_time: string;
+  state: 'numeric' | 'partial' | 'insufficient' | 'reviewed';
+  origin?: string;
+  supported_days?: number;
+  spike_days?: number;
+  anchors: string[];
+  intervals: string[];
+  candidates: { period: string; reason?: string; decision?: 'keep' | 'reject' }[];
+  limitations: string[];
+  images: string[];
+}
+
+export interface InspectionReport {
+  inspection_id: string;
+  label: string;
+  cutoff: string;
+  total: number;
+  attention: number;
+  rows: {
+    station_name: string;
+    group_name: string;
+    screening: string;
+    change?: {axis: string; millimeters: number} | null;
+    triggers: {text: string}[];
+    quality: {text: string}[];
+    context_notes?: string[];
+    vision?: {status: string; shape?: string; summary?: string; image?: string};
+    navr?: NavrData;
+  }[];
+}

@@ -23,6 +23,7 @@ interface SummaryProps {
   visual_only?: number;
   status?: 'running' | 'done' | 'error' | 'cancelled' | 'unsaved';
   vision_enabled?: boolean;
+  stage?: string;
   elapsed_seconds?: number;
   common_mode_checked?: boolean;
 }
@@ -60,6 +61,8 @@ interface RowProps {
   triggers?: Trigger[];
   quality?: QualityNote[];
   vision?: VisionProps;
+  navr?: import('@/types/envelope').NavrData;
+  context_notes?: string[];
 }
 
 const ROW_ORDER: Record<string, number> = { 建议调查: 1, 数据不足: 2, 暂无法分析: 2, 未见明显变化: 3 };
@@ -102,7 +105,7 @@ export const InspectionSummaryPart: FC<DataMessagePartProps<SummaryProps>> = ({ 
   const completedSteps = screened + judged + failed + skipped;
   const progressValue = totalSteps > 0 ? Math.min(100, completedSteps / totalSteps * 100) : 0;
 
-  let statusText = <span className="text-shimmer">巡检中</span>;
+  let statusText = <span className="text-shimmer">{data.stage === 'review' ? '复核长期变化' : '巡检中'}</span>;
   if (data.status === 'done') {
     statusText = <span>完成 · 用时 {data.elapsed_seconds ?? 0} 秒</span>;
   } else if (data.status === 'unsaved') {
@@ -200,7 +203,7 @@ const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
   );
 };
 
-export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }) => {
+export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { data: RowProps }) => {
   const { openStation } = useNavigation();
   const [showAll, setShowAll] = useState(false);
   const isPending = data.status === 'pending';
@@ -263,6 +266,15 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }) => 
           )}
           {quality && <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">数据质量：{quality}</p>}
           {data.vision && <VisionVerdict vision={data.vision} />}
+          {(data.navr || data.context_notes) && (
+            <details className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
+              <summary className="cursor-pointer font-medium">长期复核</summary>
+              {data.navr?.intervals.map((period) => <p key={period}>{period}</p>)}
+              {data.navr?.images.map((src, i) => <img key={i} src={src} alt={i ? '候选局部图' : '日位移总览'} className="my-2 rounded-lg" />)}
+              {data.navr?.limitations.map((note) => <p key={note}>{note}</p>)}
+              {data.context_notes?.map((note) => <p key={note}>{note}</p>)}
+            </details>
+          )}
         </div>
       </div>
       <span className="today-row-trend">{data.trend && <TrendLine values={data.trend} emphasized={data.screening === '建议调查'} />}</span>

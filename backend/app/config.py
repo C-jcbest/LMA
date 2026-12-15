@@ -3,8 +3,13 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class SensorServer(BaseModel):
+    url: AnyHttpUrl
+    tools: dict[str, str]
 
 
 class Settings(BaseSettings):
@@ -15,6 +20,8 @@ class Settings(BaseSettings):
     database_uri: str = ""
     database_pool_size: int = Field(default=6, ge=2, le=20)
     cors_origins: str = ""
+    # Streamable HTTP 传感服务，工具名映射到本地审核的业务描述。
+    mcp_external_servers: list[SensorServer] = Field(default_factory=list)
 
     langfuse_enabled: bool = False
     langfuse_base_url: str = ""

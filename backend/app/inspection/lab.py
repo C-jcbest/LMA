@@ -21,6 +21,7 @@ from langgraph.graph.ui import AnyUIMessage, push_ui_message, ui_message_reducer
 from app.beidou.client import BeidouClient
 from app.beidou.schemas import Station
 from app.business_time import business_now
+from app.inspection.report import investigate_station
 from app.inspection.runner import screen_with_points
 from app.inspection.screening import ScreeningResult, apply_group_checks
 from app.inspection.vision import judge_chart, render_displacement_chart, vision_configured
@@ -120,6 +121,7 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
                              group_name=station.group_name, status="pending")
 
                 now = business_now().replace(tzinfo=None)
+                push_summary(cutoff=now.isoformat(timespec="seconds"))
                 counts = {"screened": 0, "attention": 0, "judged": 0, "skipped": 0, "vision_failed": 0, "visual_only": 0}
                 upstream = asyncio.Semaphore(_UPSTREAM_CONCURRENCY)
                 vision_slots = asyncio.Semaphore(_VISION_CONCURRENCY)
@@ -179,6 +181,22 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
                 for station, result in members:
                     if len(result.findings) != before[station.station_uuid]:
                         push_row(station, **_row_findings(result))
+
+        async def investigate(station: Station):
+            result = results[station.station_uuid]
+            if not any(f.kind in {"trend", "acceleration"} and f.window == "long" for f in result.findings):
+                return
+            async with vision_slots:
+                try:
+                    review = await investigate_station(station, now, platform_client_factory, storage)
+                    push_row(station, **review)
+                except Exception:
+                    logger.exception("station investigation failed")
+                    push_row(station, context_notes=["长期复核未完成。"])
+
+        if stations:
+            push_summary(stage="review")
+            await asyncio.gather(*(investigate(station) for station in stations))
 
         if storage is not None and stations:
             try:

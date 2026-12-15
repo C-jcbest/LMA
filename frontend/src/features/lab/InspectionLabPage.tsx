@@ -1,3 +1,4 @@
+import { InspectionDownloads } from './InspectionDownloads';
 import { useContext, useEffect, useRef, useState, type FC } from 'react';
 import { AuiConfig, AuiProvider, MessagePrimitive, ThreadPrimitive, useAui, useAuiState } from '@assistant-ui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -196,7 +197,7 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
       {!compact && (
         <div className="mb-5">
           <h1 className="text-2xl font-semibold tracking-tight">按范围巡检</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">配置视觉模型后，每个有观测的测点单独判读一次。</p>
+
         </div>
       )}
 
@@ -238,6 +239,9 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
         {!isLoading && !hasMessages && pendingStart === null && (
           <p className="rounded-lg bg-muted/50 px-4 py-6 text-center text-sm text-muted-foreground">选择范围后开始巡检。</p>
         )}
+        {currentId && !isRunning && history.data?.some((item) => item.id === currentId && item.status === 'success') && (
+          <div className="mb-4"><InspectionDownloads key={currentId} id={currentId} /></div>
+        )}
         <ThreadPrimitive.Messages components={{ UserMessage: LabUserMessage, AssistantMessage: LabAssistantMessage }} />
       </div>
     </div>
@@ -264,7 +268,7 @@ export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boo
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
         <SheetHeader className="border-b px-5 py-4 sm:px-6">
           <SheetTitle>按范围巡检</SheetTitle>
-          <SheetDescription>配置视觉模型后，每个有观测的测点单独判读一次。数值初筛同步到今日与测点列表。</SheetDescription>
+          <SheetDescription className="sr-only">选择巡检范围或查看历史报告</SheetDescription>
         </SheetHeader>
         <AuiProvider extends={null} config={AuiConfig({})}>
           <LabRuntimeProvider client={client}>

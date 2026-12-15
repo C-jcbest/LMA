@@ -146,6 +146,13 @@ test('追问沿用上一轮的依据时定位原测点和原始窗口', async ({
   await page.route('**/api/sessions/report-session/state', (route) =>
     route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
   await page.goto('/?threadId=report-session');
+  const download = page.waitForEvent('download');
+  await page.locator('[data-role="assistant"]').last().getByRole('button', { name: '导出为 Markdown' }).click();
+  const markdown = await readFile((await (await download).path())!, 'utf8');
+  expect(markdown).toContain('之前长期那段呢？');
+  expect(markdown).toContain('2026-08-01');
+  expect(markdown).not.toContain('原始依据未随本次结果提供');
+  expect(markdown).not.toContain('模型专用内容');
   const reply = page.locator('p').filter({ hasText: '还是这段。' });
   await reply.getByRole('button', { name: /查看依据 1/ }).click();
   await expect(inspector(page).getByRole('heading', { name: '测试点 A' })).toBeVisible();
@@ -638,4 +645,36 @@ test('历史空窗可回到最近一次巡检实际有数据的日期', async ({
   await page.getByRole('button', { name: '查看 2026-11-02 巡检观测' }).click();
   await expect(page.getByText('最后观测 2026-11-02 15:00')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('巡检报告从本批次取得重点站、质量和截止时间，支持双格式', async ({ page }) => {
+  await mockApi(page);
+  const batch = {
+    inspection_id: 'batch1', label: '示例分组', total: 2, attention: 1, cutoff: '2026-11-03T16:00:00',
+    rows: [
+      { station_name: '甲站', group_name: '示例分组', screening: '建议调查', triggers: [{text: '北向持续变化'}], quality: [] },
+      { station_name: '乙站', group_name: '示例分组', screening: '数据不足', triggers: [], quality: [{text: '有效观测不足'}] },
+    ],
+  };
+  const history = [
+    messages[0],
+    { type: 'ai', id: 'inspect', content: '', tool_calls: [{id: 'batch', name: 'run_inspection', args: {}}] },
+    { type: 'tool', id: 'result', name: 'run_inspection', tool_call_id: 'batch', content: '仅模型可读',
+      artifact: { version: 1, status: 'success', kind: 'inspection_brief', evidence_id: 'Eeff123', data: batch } },
+    { type: 'ai', id: 'reply', content: '甲站建议调查。[1](#evidence-Eeff123)' },
+  ];
+  await page.route('**/api/sessions/report-session/state', (route) =>
+    route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
+  await page.route('**/api/lab/inspections/batch1/report', (route) => route.fulfill({json: batch}));
+  await page.goto('/?threadId=report-session');
+  const markdownFile = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  const markdown = await readFile((await (await markdownFile).path())!, 'utf8');
+  expect(markdown).toContain('2026-11-03 16:00:00');
+  expect(markdown).toContain('北向持续变化');
+  expect(markdown).toContain('有效观测不足');
+  expect(markdown).not.toContain('仅模型可读');
+  const pdf = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出巡检 PDF' }).click();
+  await (await pdf).saveAs(test.info().outputPath('监测巡检报告.pdf'));
 });

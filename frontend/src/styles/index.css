@@ -765,3 +765,17 @@
 .print-report figcaption { font-size: 11.5px; color: hsl(240 4% 42%); margin-top: 4px; }
 .print-report-evidence ol { margin: 0; padding-inline-start: 2.2em; display: flex; flex-direction: column; gap: 6px; }
 .print-report-evidence p { margin: 0; }
+
+.print-report-body { font-size: 14px; overflow-wrap: anywhere; }
+.print-report-body > header { border-top: 3px solid currentColor; padding-top: 18px; }
+.print-report-body h1 { font-size: 25px; letter-spacing: -0.025em; }
+.print-report-body h2 { margin-top: 10px; font-size: 17px; }
+.print-report-body h3 { margin: 14px 0 5px; font-weight: 600; }
+.print-question { margin-bottom: 12px; font-size: 16px; }
+.print-report-body img { max-height: 800px; width: 100%; object-fit: contain; }
+.print-report-body table { width: 100%; table-layout: fixed; font-size: 12px; }
+.print-report-body :is(th,td) { padding: 4px; border-bottom: 1px solid hsl(240 6% 88%); text-align: left; }
+.print-report-body .aui-md p { margin-bottom: 6px; }
+.print-report-evidence ol { padding: 0; list-style: none; font-size: 12px; }
+.print-report-status li { padding-block: 6px; }
+.print-report-status li p { font-size: 13px; }

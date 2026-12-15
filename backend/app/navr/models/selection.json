@@ -1,0 +1,17 @@
+{
+ "detector": {
+  "scales": [
+   16,
+   32,
+   64,
+   128
+  ],
+  "depth": 6,
+  "threshold": 0.25,
+  "minimum": 10
+ },
+ "postprocessed": {
+  "hysteresis_ratio": 0.4,
+  "merge_gap": 60
+ }
+}

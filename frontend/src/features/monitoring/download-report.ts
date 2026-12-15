@@ -28,9 +28,11 @@ function pageBreaks(report: HTMLElement, pageHeight: number): number[] {
   return pages;
 }
 
-export async function downloadReport(report: HTMLElement, signal: AbortSignal) {
+export async function downloadReport(report: HTMLElement, signal: AbortSignal, filename = '调查材料.pdf') {
   const [{ jsPDF }, { default: capture }] = await Promise.all([import('jspdf'), import('html2canvas-pro')]);
   await document.fonts.ready;
+  await Promise.all([...report.querySelectorAll('img')].map((image) => image.decode()));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   if (signal.aborted) return;
   const width = Math.ceil(report.getBoundingClientRect().width);
   const pages = pageBreaks(report, Math.floor(width * CONTENT_HEIGHT_MM / CONTENT_WIDTH_MM));
@@ -44,8 +46,11 @@ export async function downloadReport(report: HTMLElement, signal: AbortSignal) {
     if (signal.aborted) return;
     if (index > 1) pdf.addPage();
     pdf.addImage(canvas.toDataURL('image/png'), 'PNG', MARGIN_MM, MARGIN_MM, CONTENT_WIDTH_MM, height * CONTENT_WIDTH_MM / width, undefined, 'FAST');
+    pdf.setTextColor(110);
+    pdf.setFontSize(9);
+    pdf.text([index, pages.length - 1].join(' / '), 195, 289, {align: 'right'});
     canvas.width = 0;
     canvas.height = 0;
   }
-  pdf.save('调查材料.pdf');
+  if (!signal.aborted) pdf.save(filename);
 }

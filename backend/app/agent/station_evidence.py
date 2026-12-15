@@ -67,7 +67,7 @@ def evidence_by_station(messages: list[BaseMessage]) -> dict[str, StationEvidenc
                     other.evidence_ids.append(identifier)
                     if succeeded:
                         other.add_series(data, comparisons.get("snapshots", {}).get(other_uuid, []))
-        elif kind == "acquisition_failure":
+        elif kind in {"acquisition_failure", "navr_review"}:
             item = entry(data.get("station_uuid"), data.get("station_name"))
             if item is not None:
                 item.evidence_ids.append(identifier)

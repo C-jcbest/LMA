@@ -80,7 +80,7 @@ export function TodayPage({
 
   return (
     <section aria-label="今日页面" className="@container h-full overflow-y-auto [scrollbar-gutter:stable]">
-      <div className="mx-auto flex min-h-full w-full max-w-208 flex-col px-4 pt-6 sm:px-6 sm:pt-8">
+      <div className="mx-auto flex min-h-full w-full max-w-224 flex-col px-5 pt-6 sm:px-8 sm:pt-12">
         <TodayAttention onOpenScopedInspection={() => setScopedOpen(true)} />
         <form className="sticky bottom-0 mt-auto bg-background pb-[max(1rem,env(safe-area-inset-bottom))] pt-3"
           onSubmit={(event) => { event.preventDefault(); void send(); }}>
@@ -93,7 +93,7 @@ export function TodayPage({
                 exit={{ opacity: 0, height: 0, transition: EASE_IN }}
                 className="overflow-hidden"
               >
-                <div className="mb-2 hidden flex-wrap gap-1.5 sm:flex">
+                <div className="mb-3 hidden flex-wrap gap-2 sm:flex">
                   {starters.map((starter) => (
                     <button
                       key={starter}
@@ -102,7 +102,7 @@ export function TodayPage({
                         onDraftChange(starter);
                         inputRef.current?.focus();
                       }}
-                      className="rounded-full border border-border/70 bg-muted/40 px-3 py-1 text-xs text-muted-foreground transition hover:border-border hover:bg-muted hover:text-foreground active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      className="rounded-full border bg-background px-3 py-2 text-sm text-muted-foreground transition hover:border-border hover:bg-muted hover:text-foreground active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       {starter}
                     </button>
@@ -111,14 +111,14 @@ export function TodayPage({
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="aui-composer-root relative flex items-end gap-2 rounded-xl border bg-card py-2 ps-4 pe-2 shadow-xs focus-within:border-ring">
+          <div className="aui-composer-root relative flex items-end gap-2 rounded-2xl border bg-card py-3 ps-5 pe-3 shadow-sm transition-shadow duration-200 focus-within:border-ring focus-within:shadow-md">
             <textarea
               ref={inputRef}
               aria-label="输入监测问题"
               placeholder="询问测点、趋势或降雨关联…"
               value={draft} onChange={(event) => onDraftChange(event.target.value)} disabled={sending}
               rows={2} enterKeyHint="send"
-              className="max-h-48 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-6 outline-none placeholder:text-muted-foreground/60 [field-sizing:content]"
+              className="max-h-48 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-6 outline-none placeholder:text-muted-foreground [field-sizing:content]"
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();

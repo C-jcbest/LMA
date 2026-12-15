@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
+from pydantic import AwareDatetime, FiniteFloat, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
 
 
 class ArtifactModel(BaseModel):
@@ -324,7 +324,52 @@ class ComputationArtifactData(ArtifactModel):
     truncated: bool = False
 
 
+class SensorReading(ArtifactModel):
+    station_name: str = Field(min_length=1, max_length=150)
+    metric: str = Field(min_length=1, max_length=60)
+    unit: str = Field(min_length=1, max_length=24)
+    value: FiniteFloat
+    observed_at: AwareDatetime
+
+
+class InspectionBrief(ArtifactModel):
+    inspection_id: str
+    label: str
+    cutoff: str
+    total: int
+    attention: int
+    rows: list[dict[str, JsonValue]]
+
+
+class Candidate(ArtifactModel):
+    period: str
+    decision: Literal["keep", "reject"] | None = None
+    reason: str | None = None
+
+
+class NavrData(ArtifactModel):
+    station_uuid: str
+    station_name: str
+    begin_time: str
+    end_time: str
+    state: Literal["insufficient", "partial", "numeric", "reviewed"]
+    origin: str | None = None
+    span: int | None = None
+    supported_days: int | None = None
+    spike_days: int | None = None
+    seasonal_removed: bool | None = None
+    offset_dates: list[str] = Field(default_factory=list)
+    anchors: list[str]
+    intervals: list[str]
+    candidates: list[Candidate]
+    images: list[str]
+    limitations: list[str]
+
+
 ARTIFACT_DATA_MODELS: dict[str, type[ArtifactModel]] = {
+    "sensor_reading": SensorReading,
+    "inspection_brief": InspectionBrief,
+    "navr_review": NavrData,
     "acquisition_failure": AcquisitionFailureArtifactData,
     "conclusions": ConclusionsArtifactData,
     "computation": ComputationArtifactData,
@@ -395,11 +440,29 @@ class AcquisitionFailureArtifactEnvelope(ArtifactEnvelopeBase):
     data: AcquisitionFailureArtifactData
 
 
+class SensorEnvelope(ArtifactEnvelopeBase):
+    kind: Literal["sensor_reading"]
+    data: SensorReading
+
+
+class BriefEnvelope(ArtifactEnvelopeBase):
+    kind: Literal["inspection_brief"]
+    data: InspectionBrief
+
+
+class NavrEnvelope(ArtifactEnvelopeBase):
+    kind: Literal["navr_review"]
+    data: NavrData
+
+
 ToolArtifactEnvelope = Annotated[
     AcquisitionFailureArtifactEnvelope
     | ConclusionsArtifactEnvelope
     | ComputationArtifactEnvelope
     | StationListArtifactEnvelope
+    | SensorEnvelope
+    | BriefEnvelope
+    | NavrEnvelope
     | GnssArtifactEnvelope
     | WeatherArtifactEnvelope
     | SiteEnvironmentArtifactEnvelope,

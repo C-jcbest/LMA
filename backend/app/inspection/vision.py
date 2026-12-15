@@ -23,7 +23,7 @@ VISION_PROMPT = (Path(__file__).parents[1] / "agent" / "prompts" / "inspection_v
 
 _AXES = (("n", "#2563eb"), ("e", "#06846b"), ("u", "#c76117"))
 _VISION_TIMEOUT_SECONDS = 90
-_PLOT_LOCK = Lock()
+PLOT_LOCK = Lock()
 
 
 class VisionVerdict(BaseModel):
@@ -113,7 +113,7 @@ def render_displacement_chart(
     from matplotlib.figure import Figure
 
     # Matplotlib 的字体与布局缓存由进程共享。模型请求不持有绘图锁。
-    with _PLOT_LOCK:
+    with PLOT_LOCK:
         figure = Figure(figsize=(12, 6), dpi=100, layout="constrained")
         panels = figure.subplots(3, 2, sharex="col")
         _plot_window(panels[:, 0], long_points, now, days=90, daily=True)
@@ -126,11 +126,14 @@ def render_displacement_chart(
 async def judge_chart(png: bytes) -> VisionVerdict:
     """不提供站名和初筛标签，避免模型从文字猜测曲线形态。"""
     image_url = f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
-    content = [
-        {"type": "text", "text": "请判读这张 GNSS 位移图。"},
-        {"type": "image_url", "image_url": {"url": image_url}},
-    ]
-    structured = _vision_model().with_structured_output(VisionVerdict, method="json_mode")
+    return await judge_images([image_url], VISION_PROMPT, "请判读这张 GNSS 位移图。", VisionVerdict)
+
+
+async def judge_images(images, prompt, question, schema):
+    content = [{"type": "text", "text": question}]
+    for image in images:
+        content.append({"type": "image_url", "image_url": {"url": image}})
+    structured = _vision_model().with_structured_output(schema, method="json_mode")
     return await structured.ainvoke(
-        [SystemMessage(content=VISION_PROMPT), HumanMessage(content=content)], config={"callbacks": []},
+        [SystemMessage(content=prompt), HumanMessage(content=content)], config={"callbacks": []},
     )

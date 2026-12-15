@@ -306,6 +306,11 @@ export class LmaClient {
     return (await this.request(`/lab/inspections/${encodeURIComponent(id)}`)).json();
   }
 
+  async inspectionReport(id: string, signal: AbortSignal): Promise<import('@/types/envelope').InspectionReport> {
+    const response = await this.request('/lab/inspections/' + encodeURIComponent(id) + '/report', { signal });
+    return response.json();
+  }
+
   async getLabState(id: string, signal?: AbortSignal): Promise<LabState> {
     return (await this.request(`/lab/inspections/${encodeURIComponent(id)}/state`, { signal })).json();
   }

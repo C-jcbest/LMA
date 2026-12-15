@@ -1,3 +1,4 @@
+import { InspectionDownloads } from '../lab/InspectionDownloads';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useAuiState } from '@assistant-ui/react';
 import { ChevronDownIcon, MapPinIcon, Maximize2Icon } from 'lucide-react';
@@ -41,7 +42,7 @@ import { WeatherEvidence } from './WeatherEvidence';
 const TimelineChart = lazy(() => import('./TimelineChart'));
 const StationMap = lazy(() => import('./StationMap'));
 
-const CARD_KINDS = new Set(['gnss_series', 'computation', 'weather', 'site_environment']);
+const CARD_KINDS = new Set(['inspection_brief', 'sensor_reading', 'navr_review', 'gnss_series', 'computation', 'weather', 'site_environment']);
 
 export const hasEvidenceCard = (step: InvestigationStep) =>
   step.state === 'complete' && Boolean(step.evidenceId) && step.notice === undefined
@@ -310,6 +311,44 @@ const StepCard: FC<{
       return (
         <CardShell title={seriesTitle(envelope.data)} meta={`${seriesLabel(envelope.data)}${displacementBasis(envelope.data) === 'fixed' ? '' : ' · 窗口内变化'}`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
           {station ? <SeriesChart station={station} envelope={envelope} viewKey={step.toolCallId} /> : null}
+        </CardShell>
+      );
+    }
+    case 'navr_review': {
+      const data = envelope.data;
+      const periods = data.intervals.length ? data.intervals.join('、') : '未识别出可确认的活动区间';
+      return (
+        <CardShell title={data.station_name + ' · 长期形变'} meta={data.origin ? '自 ' + data.origin : '观测不足'} defaultExpanded={defaultExpanded}>
+          {data.state !== 'insufficient' && <p className="text-sm font-medium">{periods}</p>}
+          {data.images.map((src, index) => (
+            <img key={index} src={src} alt={index ? '候选区间局部图' : '日位移总览'} className="my-2 w-full rounded-lg" />
+          ))}
+          {data.candidates.map((item, i) => (
+            <div key={item.period} className="flex flex-wrap gap-x-3 border-t py-2 text-sm">
+              <span className="tabular-nums">C{i + 1}　{item.period}</span>
+              <span>{item.reason}</span>
+            </div>
+          ))}
+          <p className="text-sm text-muted-foreground">{data.limitations.join(' ')}</p>
+        </CardShell>
+      );
+    }
+    case 'inspection_brief': {
+      const data = envelope.data;
+      return (
+        <CardShell title={data.label} meta={data.total + ' 个测点 · ' + data.attention + ' 个建议调查'} defaultExpanded={defaultExpanded}>
+          {data.rows.filter((row) => row.screening === '建议调查').map((row, i) => (
+            <p key={i}>{row.station_name}　{row.screening}</p>
+          ))}
+          <InspectionDownloads id={data.inspection_id} />
+        </CardShell>
+      );
+    }
+    case 'sensor_reading': {
+      const data = envelope.data;
+      return (
+        <CardShell title={data.station_name} meta={data.observed_at} defaultExpanded={defaultExpanded}>
+          {data.metric}　{data.value} {data.unit}
         </CardShell>
       );
     }

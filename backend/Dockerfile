@@ -3,7 +3,7 @@ FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/matplotlib
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-cjk ca-certificates \
+    && apt-get install -y --no-install-recommends fonts-noto-cjk ca-certificates libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 ARG PIP_INDEX_URL=https://pypi.org/simple

@@ -10,6 +10,9 @@ const KNOWN_ARTIFACT_KINDS = new Set<ToolArtifactKind>([
   'conclusions',
   'computation',
   'station_list',
+  'navr_review',
+  'sensor_reading',
+  'inspection_brief',
   'gnss_series',
   'weather',
   'site_environment',
@@ -39,6 +42,22 @@ const isStation = (value: unknown) =>
 const isArtifactData = (kind: ToolArtifactKind, value: unknown) => {
   if (!isRecord(value)) return false;
   switch (kind) {
+    case 'sensor_reading':
+      return typeof value.station_name === 'string' && typeof value.metric === 'string' &&
+        typeof value.unit === 'string' && typeof value.observed_at === 'string' && Number.isFinite(value.value);
+    case 'inspection_brief':
+      return typeof value.label === 'string' && typeof value.cutoff === 'string' &&
+        Number.isInteger(value.total) && Number.isInteger(value.attention) &&
+        typeof value.inspection_id === 'string' && Array.isArray(value.rows) &&
+        value.rows.every((row) => isRecord(row) && typeof row.station_name === 'string' && typeof row.screening === 'string');
+    case 'navr_review':
+      return typeof value.station_name === 'string' && typeof value.station_uuid === 'string' &&
+        typeof value.begin_time === 'string' && typeof value.end_time === 'string' &&
+        ['insufficient', 'reviewed', 'numeric', 'partial'].includes(String(value.state)) &&
+        isStringArray(value.anchors) && isStringArray(value.intervals) && isStringArray(value.limitations) &&
+        isStringArray(value.images) && value.images.every((image) => image.startsWith('data:image/png;base64,')) &&
+        Array.isArray(value.candidates) && value.candidates.every((item) => isRecord(item) &&
+          typeof item.period === 'string' && (item.reason == null || typeof item.reason === 'string'));
     case 'acquisition_failure':
       return typeof value.station_name === 'string' && typeof value.message === 'string'
         && typeof value.requested_station === 'string';
