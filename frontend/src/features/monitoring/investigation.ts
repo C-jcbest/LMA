@@ -9,7 +9,7 @@ import type {
 } from '@/types/envelope';
 import { decodeToolArtifact, isToolFeedback } from './artifacts';
 import { validCoordinates } from './coordinates';
-import { citedEvidenceIds, withoutEchoedEvidenceMarkers } from './evidence-cards';
+import { citedEvidenceIds, observationMarkdown } from './evidence-cards';
 
 interface ToolPresentation {
   kind?: ToolArtifactKind;
@@ -505,7 +505,7 @@ export function splitAnswerParts(
       for (let index = 0; index < lastInvestigationToolIndex; index += 1) {
         const part = parts[index]!;
         if (part.type === 'text') {
-          const cleaned = withoutEchoedEvidenceMarkers(part.text ?? '').trim();
+          const cleaned = observationMarkdown(part.text ?? '').trim();
           if (cleaned && SUBSTANTIVE_MARKDOWN.test(cleaned)) {
             continue;
           }
@@ -533,7 +533,7 @@ export function splitAnswerParts(
 export function investigationReport(parts: readonly PartState[], history: readonly { type: string }[][] = []) {
   const conclusions = findConclusions(parts);
   const { foldedIndexes } = splitAnswerParts(parts);
-  const text = withoutEchoedEvidenceMarkers(
+  const text = observationMarkdown(
     parts.flatMap((part, index) => (part.type === 'text' && !foldedIndexes.has(index) ? [part.text] : [])).join('\n\n'),
   ).trim();
   const ids = new Set(citedEvidenceIds(text));

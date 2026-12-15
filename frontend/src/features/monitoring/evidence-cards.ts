@@ -5,7 +5,10 @@ export const STATION_MAP_CARD = 'station-map';
 const CITATION_PATTERN = /\]\(#evidence-([A-Za-z0-9]+)\)/g;
 const ECHOED_EVIDENCE_MARKER = /<lma_evidence\b[^>]*\/?>/g;
 
-export const withoutEchoedEvidenceMarkers = (markdown: string) => markdown.replace(ECHOED_EVIDENCE_MARKER, '');
+// 同段出现两处 3~6 mm 一类的范围时，GFM 会把两个半角波浪号之间的内容渲染成删除线。
+export function observationMarkdown(markdown: string) {
+  return markdown.replace(ECHOED_EVIDENCE_MARKER, '').replace(/(\d)~(?=[+−-]?\d)/g, '$1～');
+}
 const FENCE_PATTERN = /^\s*(```|~~~)/;
 
 const BESIDE_TABLE_SUFFIX = '?beside-table';
@@ -88,7 +91,7 @@ export function insertEvidenceCards(markdown: string, options: InsertOptions): s
   const shown = new Set(options.alreadyShown);
   let pendingCards: string[] = [];
   const output: string[] = [];
-  const blocks = splitBlocks(withoutEchoedEvidenceMarkers(markdown));
+  const blocks = splitBlocks(observationMarkdown(markdown));
 
   blocks.forEach((block, index) => {
     output.push(block.lines.join('\n'));

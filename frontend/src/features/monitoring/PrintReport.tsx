@@ -291,7 +291,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
       )}
 
       {cited.length > 0 && (
-        <section className="print-report-evidence">
+        <section className="print-report-evidence" data-keep-together>
           <h2>依据说明</h2>
           <ol>
             {cited.map(({ number, step }) => (

@@ -2,6 +2,11 @@ import type { PartState } from '@assistant-ui/react';
 import { describe, expect, it } from 'vitest';
 import { answerToMarkdown, buildSteps, collectStations, splitAnswerParts } from '../src/features/monitoring/investigation';
 
+it('同段多个数值范围不会把中间的观测划去', () => {
+  const markdown = answerToMarkdown([{ type: 'text', text: '北向 3~6 mm，垂向 −4~−2 mm。~~撤销~~' } as PartState]);
+  expect(markdown).toBe('北向 3～6 mm，垂向 −4～−2 mm。~~撤销~~');
+});
+
 const complete = { type: 'complete' } as const;
 
 const toolPart = (toolName: string, fields: Record<string, unknown> = {}) => ({
