@@ -29,6 +29,8 @@ def project_message(message: BaseMessage) -> dict:
         result["response_metadata"] = _pick(result.get("response_metadata", {}), _PUBLIC_RESPONSE_METADATA)
     kwargs = _pick(result.get("additional_kwargs", {}), _PUBLIC_ADDITIONAL_KWARGS)
     result["additional_kwargs"] = kwargs
+    if isinstance(message, AIMessage) and kwargs.get("created_at"):
+        kwargs.setdefault("metadata", {})["answered_at"] = kwargs.pop("created_at")
     if kwargs.get("lc_source"):
         kwargs.setdefault("metadata", {})["lc_source"] = kwargs["lc_source"]
     return result

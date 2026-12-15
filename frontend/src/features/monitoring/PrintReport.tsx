@@ -177,7 +177,7 @@ const PrintStationMap: FC<{ stations: readonly StationEvidence[]; conclusions: R
 };
 
 interface Figure {
-  number: number;
+  numbers: number[];
   step: InvestigationStep;
   data: GnssArtifactData;
 }
@@ -189,14 +189,28 @@ type PrintProps = {
 
 const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
   const reportRef = useRef<HTMLElement>(null);
-  const createdAt = useAuiState((state) => state.message.createdAt);
+  const answeredAt = useAuiState((state) => state.message.metadata.custom.answered_at);
+  const createdAt = typeof answeredAt === 'string' ? Date.parse(answeredAt) : NaN;
   const { cited, stations: conclusions, body, question } = report;
   const stations = report.evidenceStations;
   const conclusionsByStation = new Map(conclusions.map((item) => [item.station_uuid, item]));
   const showMap = stations.filter((station) => station.coordinates).length > 1;
-  const figures: Figure[] = cited.flatMap(({ number, step }) => (
-    step.envelope?.kind === 'gnss_series' && step.state === 'complete' ? [{ number, step, data: step.envelope.data }] : []
-  ));
+  const figures = useMemo(() => {
+    const charts = new Map<string, Figure>();
+    for (const { number, step } of cited) {
+      if (step.envelope?.kind !== 'gnss_series' || step.state !== 'complete') continue;
+      // 同一序列可能分别用于单站调查和同组比较。附图只画本站，保留全部来源编号。
+      const { comparisons, ...series } = step.envelope.data;
+      const key = JSON.stringify(series);
+      const existing = charts.get(key);
+      if (existing) {
+        existing.numbers.push(number);
+      } else {
+        charts.set(key, { numbers: [number], step, data: step.envelope.data });
+      }
+    }
+    return [...charts.values()];
+  }, [cited]);
   const cutoffs = (['gnss_series', 'weather'] as const).map((kind) => cited.flatMap(({ step }) => {
     const cutoff = step.envelope?.kind === kind ? dataCutoffOf(step.envelope) : null;
     return cutoff ? [cutoff] : [];
@@ -222,7 +236,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
         <dl>
           {cutoffs[0] && <><dt>位移数据截止</dt><dd>{cutoffs[0]}</dd></>}
           {cutoffs[1] && <><dt>天气历史截止</dt><dd>{cutoffs[1]}</dd></>}
-          {createdAt && <><dt>回答生成</dt><dd>{formatTime(new Date(createdAt))}</dd></>}
+          {Number.isFinite(createdAt) && <><dt>回答生成</dt><dd>{formatTime(new Date(createdAt))}</dd></>}
           <dt>导出</dt><dd>{formatTime(new Date())}</dd>
         </dl>
         {conclusions.length > 0 && (
@@ -262,11 +276,11 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
               <figcaption>测点位置与最新水平位移方向示意（北向上，箭头长度为相对示意，灰点为同组测点）。</figcaption>
             </figure>
           )}
-          {figures.map(({ number, step, data }) => (
+          {figures.map(({ numbers, step, data }) => (
             <figure key={step.toolCallId}>
               <PrintSeriesChart station={stations.find((station) => station.id === step.stationId)} data={data} />
               <figcaption>
-                依据 [{number}]　{data.station_name}　{data.begin_time.slice(0,16)} 至 {data.end_time.slice(0,16)}；
+                依据 [{numbers.join('][')}]　{data.station_name}　{data.begin_time.slice(0,16)} 至 {data.end_time.slice(0,16)}；
                 {displacementBasis(data) === 'fixed' ? '相对平台固定参考的累计位移' : displacementBasisLabel(data)}
                 {data.summary.gaps.length > 0 ? `；缺测 ${data.summary.gaps.length} 段` : ''}
                 {lastObservation(data) ? `；最后观测 ${lastObservation(data)}` : ''}。

@@ -12,6 +12,13 @@ from app.server.messages import project_message, project_state
 
 
 class MessageProjectionTests(unittest.TestCase):
+    def test_report_uses_persisted_answer_time_in_public_metadata(self):
+        timestamp = "2026-12-01T10:08:15+08:00"
+        message = AIMessage(content="已复核", additional_kwargs={"created_at": timestamp})
+        reply = project_state({"messages": [message]})["messages"][0]
+        self.assertEqual(reply["additional_kwargs"]["metadata"]["answered_at"], timestamp)
+        self.assertEqual(message.additional_kwargs["created_at"], timestamp)
+
     def test_focus_station_is_stable_model_only_metadata(self):
         message = HumanMessage(id='focus', content='最近怎么样', additional_kwargs={
             'lma_focus_station': '测试点',
