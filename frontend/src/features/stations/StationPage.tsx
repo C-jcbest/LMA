@@ -229,7 +229,7 @@ const DisplacementChart: FC<{
   return (
     <div className="space-y-4">
       <div>
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p className="text-muted-foreground min-w-0 text-sm tabular-nums">
             {range && `${formatChartTime(range.start)} 至 ${formatChartTime(range.end)}`}
             {!range && displacementBasis(data) !== 'fixed' && displacementBasisLabel(data)}
@@ -329,18 +329,29 @@ const StationAsk: FC<{ stationName: string; inspection: InspectionStation | unde
     ? `调查 ${stationName} 的近期变化，巡检线索：${leads.join('、')}`
     : `调查 ${stationName} 的近期变化`;
 
+  const suggestions = [
+    { label: needsLook ? '调查 ' + stationName : '近 7 天有何变化', question: needsLook ? question : stationName + ' 近 7 天位移有何变化？' },
+    { label: '与同组测点对比', question: '对比 ' + stationName + ' 和同组移动站近 90 天的变化，标明共同观测时段。' },
+    { label: '回溯长期活动区间', question: '回溯 ' + stationName + ' 近两年的形变活动区间，说明可评估范围和限制。' },
+  ];
+
   return (
-    <div className="aui-thread-welcome-root flex flex-col gap-3 py-5">
-      {needsLook && (
-        <Button
-          type="button"
-          disabled={isLoading}
-          className="self-start rounded-full"
-          onClick={() => aui.thread().append({ role: 'user', content: [{ type: 'text', text: question }] })}
-        >
-          调查 {stationName}
-        </Button>
-      )}
+    <div className="aui-thread-welcome-root flex flex-col gap-4 py-5">
+      <h2 className="text-lg font-semibold tracking-tight">{stationName}</h2>
+      <div className="flex flex-col items-start gap-2">
+        {suggestions.map((item) => (
+          <Button
+            key={item.label}
+            type="button"
+            variant="outline"
+            disabled={isLoading}
+            className="max-w-full rounded-full font-normal"
+            onClick={() => aui.thread().append({ role: 'user', content: [{ type: 'text', text: item.question }] })}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 };
@@ -526,7 +537,10 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
           {timeline && !timeline.series && (
             <p className="text-muted-foreground text-sm">这个测点是基准站或中继站，没有位移序列。</p>
           )}
-          {timeline?.series && !lastObservation && (
+          {typeof timeline?.series?.quality?.coordinate_note === 'string' && (
+            <p role="status" className="text-sm text-muted-foreground">{timeline.series.quality.coordinate_note}</p>
+          )}
+          {timeline?.series && !lastObservation && !timeline.series.quality?.coordinate_note && (
             <div className="text-muted-foreground text-sm">
               这段时间没有监测数据。
               {!isSwitchingWindow && inspectedDate && (viewedCurrentWindow || inspectedDate < timeWindow.begin || inspectedDate > timeWindow.end) && (

@@ -412,6 +412,7 @@ export const ThreadListItem: FC = () => {
       className={cn(
         "group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex items-center overflow-hidden rounded-md transition-[height,opacity,background-color] duration-200 focus-visible:outline-none",
         variant === "all" ? "h-11" : "h-8",
+        variant === "all" && verdict && "max-sm:h-16",
         isPendingDelete && "pointer-events-none h-0 opacity-0",
       )}
     >
@@ -430,7 +431,10 @@ export const ThreadListItem: FC = () => {
             onNavigate?.();
           }}
           data-slot="aui_thread-list-item-trigger"
-          className="flex h-full min-w-0 flex-1 items-center rounded-md ps-2.5 pe-9 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(
+            "flex h-full min-w-0 flex-1 items-center rounded-md ps-2.5 pe-9 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            variant === "all" && "max-sm:flex-wrap max-sm:content-center max-sm:gap-y-1",
+          )}
         >
           {isRunning ? (
             <Loader2Icon
@@ -458,7 +462,7 @@ export const ThreadListItem: FC = () => {
           {variant === "all" && verdict && (
             <span
               data-slot="aui_thread-list-item-verdict"
-              className="text-muted-foreground ms-3 max-w-2/5 shrink-0 truncate text-xs"
+              className="text-muted-foreground ms-3 max-w-2/5 shrink-0 truncate text-xs max-sm:order-last max-sm:ms-4 max-sm:max-w-full max-sm:basis-full"
             >
               {verdict.stations.join("、")} · {investigationStatusLabel(verdict.status)}
             </span>

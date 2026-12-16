@@ -1,3 +1,4 @@
+import { ReviewFigures } from './ReviewFigures';
 import { InspectionDownloads } from '../lab/InspectionDownloads';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useAuiState } from '@assistant-ui/react';
@@ -320,16 +321,14 @@ const StepCard: FC<{
       return (
         <CardShell title={data.station_name + ' · 长期形变'} meta={data.origin ? '自 ' + data.origin : '观测不足'} defaultExpanded={defaultExpanded}>
           {data.state !== 'insufficient' && <p className="text-sm font-medium">{periods}</p>}
-          {data.images.map((src, index) => (
-            <img key={index} src={src} alt={index ? '候选区间局部图' : '日位移总览'} className="my-2 w-full rounded-lg" />
-          ))}
+          <ReviewFigures review={data} />
           {data.candidates.map((item, i) => (
             <div key={item.period} className="flex flex-wrap gap-x-3 border-t py-2 text-sm">
               <span className="tabular-nums">C{i + 1}　{item.period}</span>
               <span>{item.reason}</span>
             </div>
           ))}
-          <p className="text-sm text-muted-foreground">{data.limitations.join(' ')}</p>
+          {data.limitations.map((note) => <p key={note} className="mt-1 text-sm text-muted-foreground">{note}</p>)}
         </CardShell>
       );
     }

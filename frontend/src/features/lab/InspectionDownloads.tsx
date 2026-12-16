@@ -1,3 +1,4 @@
+import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LmaClientContext } from '@/app/providers/LmaClientContext';
@@ -166,9 +167,7 @@ export function InspectionDownloads({ id }: { id: string }) {
                 {row.screening === '建议调查' && row.vision?.image && (
                   <figure><img src={row.vision.image} alt="位移曲线" /><figcaption>{row.station_name}　巡检时的位移曲线</figcaption></figure>
                 )}
-                {row.navr?.images.map((src, j) => (
-                  <figure key={j}><img src={src} alt="长期形变" /><figcaption>{row.station_name}　{j ? '候选局部图' : '日位移总览'}，第 0 天为 {row.navr?.origin}</figcaption></figure>
-                ))}
+                {row.navr && <ReviewFigures review={row.navr} print />}
               </section>
             ))}
           </article>

@@ -439,6 +439,9 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
       details.push(envelope.data.sampling?.mode === 'sample_times'
         ? `每日 ${(envelope.data.sampling.sample_times ?? []).join('、')} 采样`
         : '小时采样');
+      if (typeof envelope.data.quality?.coordinate_note === 'string') {
+        details.push(envelope.data.quality.coordinate_note);
+      }
       break;
     case 'weather':
       details.push(envelope.data.location.station_name ?? '天气资料');

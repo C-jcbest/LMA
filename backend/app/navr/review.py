@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.inspection.vision import PLOT_LOCK, judge_images, vision_configured
 from app.monitoring_data import DisplacementSeries
+from app.observations import COORDINATE_BREAK_METERS
 from app.navr.decoding import candidate_intervals, decode_activity, postprocess, runs
 from app.navr.features import COVERAGE, feature_matrix
 from app.navr.preprocess import clean
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 MODELS = Path(__file__).with_name("models")
 PROMPT = (MODELS.parents[1] / "agent/prompts/navr.md").read_text(encoding="utf-8")
 MIN_SPAN = 365
-LIMIT = "有效日序列不足，无法识别长期活动区间。请用位移工具对照近 7 天小时和近 90 天每日数据。"
+LIMIT = "有效日序列不足，无法识别长期活动区间。"
 
 
 class Decision(BaseModel):
@@ -55,8 +56,6 @@ def daily_values(series: DisplacementSeries):
         return None
     origin = date.fromisoformat(points[0].data_time[:10])
     days = (date.fromisoformat(points[-1].data_time[:10]) - origin).days + 1
-    if days < MIN_SPAN or len(points) < days * COVERAGE:
-        return None
     # 以首个三分量有效日为绘图原点，不产生固定参考累计偏移。
     values = np.full((days, 3), np.nan)
     for point in points:
@@ -107,14 +106,18 @@ def fuse(review, candidates, anchors, supported, observed):
     return decode_activity(mask, supported, observed, detector()[1]["minimum"]), invalid
 
 
-def render_views(cleaned, candidates, offsets):
+def render_views(cleaned, candidates, offsets, origin):
     from app.navr.plots import render_overview, render_zoom
 
-    overview, zoom = BytesIO(), BytesIO()
+    overview = BytesIO()
+    buffers = [overview]
     with PLOT_LOCK:
-        render_overview(cleaned, candidates, offsets, overview)
-        render_zoom(cleaned, candidates, zoom)
-    return ["data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii") for buf in (overview, zoom)]
+        render_overview(cleaned, candidates, offsets, overview, origin)
+        if candidates:
+            zoom = BytesIO()
+            render_zoom(cleaned, candidates, zoom)
+            buffers.append(zoom)
+    return ["data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii") for buf in buffers]
 
 
 async def review_series(series, known_offsets=()):
@@ -122,49 +125,72 @@ async def review_series(series, known_offsets=()):
         "station_uuid": series.station.station_uuid, "station_name": series.station.station_name,
         "begin_time": series.begin_time, "end_time": series.end_time,
         "state": "insufficient", "anchors": [], "intervals": [], "candidates": [], "images": [],
-        "limitations": [LIMIT],
+        "limitations": [],
     }
+    limits = result["limitations"]
+    if series.quality.get("coordinate_note"):
+        limits.append(series.quality["coordinate_note"])
     record = daily_values(series)
     if record is None:
+        limits.insert(0, LIMIT)
         return result
     origin, values = record
-    offsets = sorted({(day - origin).days for day in known_offsets if 0 < (day - origin).days < len(values)})
-    detected = await asyncio.to_thread(detect, values, offsets)
-    if detected is None:
+    if np.nanmax(np.abs(values)) >= COORDINATE_BREAK_METERS * 1000:
+        limits.append("同站坐标跨越千米，无法确认可比时段。请核对坐标基准。")
         return result
-    cleaned, supported, observed, info, anchors, candidates = detected
 
     def window(first, last):
         begin = origin + timedelta(days=first)
         end = origin + timedelta(days=last)
         return f"{begin} 至 {end}"
 
+    days = len(values)
+    count = int(np.isfinite(values).all(axis=1).sum())
+    result.update(origin=str(origin), span=days)
+    limits.append(
+        f"首末三向有效观测为 {window(0, days - 1)}，共 {days} 天，"
+        f"其中三向有效 {count} 天，缺失或分量不全 {days - count} 天。"
+    )
+    offsets = sorted({(day - origin).days for day in known_offsets if 0 < (day - origin).days < days})
+    detected = None
+    if days >= MIN_SPAN and count >= days * COVERAGE:
+        detected = await asyncio.to_thread(detect, values, offsets)
+    if detected is None:
+        reason = f"可比记录跨度不足 {MIN_SPAN} 天" if days < MIN_SPAN else "有效覆盖或双侧观测支持不足"
+        limits.insert(0, reason + "，未判读长期活动区间。")
+        if count >= 2:
+            try:
+                result["images"] = await asyncio.to_thread(render_views, values, [], [], origin)
+            except Exception:
+                logger.warning("NAVR overview unavailable", exc_info=True)
+                limits.append("日位移图未能生成。")
+        return result
+    cleaned, supported, observed, info, anchors, candidates = detected
+
     def periods(labels):
         return [window(first, stop - 1) for first, stop in runs(labels == 1)]
 
     supported_days = np.flatnonzero(supported)
     first, last = int(supported_days[0]), int(supported_days[-1])
-    missing = len(values) - int(observed.sum())
-    limits = [
-        f"首末三向有效观测为 {window(0, len(values) - 1)}，共 {len(values)} 天，"
-        f"其中三向有效 {int(observed.sum())} 天，缺失或分量不全 {missing} 天。",
-        f"可评估日期分布在 {window(first, last)}，共 {int(supported.sum())} 天。"
-        "可评估天数另受双侧窗口与去噪影响，两端及缺测时段不能据此判稳。",
-    ]
+    limits.append(
+        f"可评估日期分布在 {window(first, last)}，共 {len(supported_days)} 天。"
+        "可评估天数另受双侧窗口与去噪影响，两端及缺测时段不能据此判稳。"
+    )
     if not info["seasonal_removed"]:
         limits.append("可用于拟合的日数不足，未扣除季节项。")
     result.update(
-        state="numeric", anchors=periods(anchors), intervals=periods(anchors), limitations=limits,
-        origin=str(origin), span=len(values), supported_days=int(supported.sum()),
+        state="numeric", anchors=periods(anchors), intervals=periods(anchors),
+        supported_days=len(supported_days),
         spike_days=int(observed.sum() - np.isfinite(cleaned).all(axis=1).sum()),
         seasonal_removed=bool(info["seasonal_removed"]), offset_dates=[str(origin + timedelta(days=i)) for i in offsets],
         candidates=[{"period": window(start, end)} for start, end in candidates],
     )
-    if not result["anchors"] or not candidates:
-        return result
+    review_candidates = candidates if result["anchors"] else []
     try:
-        images = await asyncio.to_thread(render_views, cleaned, candidates, offsets)
+        images = await asyncio.to_thread(render_views, cleaned, review_candidates, offsets, origin)
         result["images"] = images
+        if not review_candidates:
+            return result
         if not vision_configured():
             result["state"] = "partial"
             limits.append("未配置视觉服务，仅显示数值锚点。")

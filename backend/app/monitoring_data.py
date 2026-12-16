@@ -25,6 +25,7 @@ from app.observations import (
     AXES,
     Observation,
     finite_number,
+    comparable_points,
     normalize_observations,
     observation_quality,
     station_reference,
@@ -272,7 +273,10 @@ class MonitoringData:
         ))
         points = [point for block in blocks for point in block.points]
         normalized, cleaning = normalize_observations(points, begin_time, end_time)
+        normalized, coordinate_note = comparable_points(normalized, station_reference(station))
         quality = observation_quality(normalized, begin_time, quality_end, sample_times=times, cleaning=cleaning)
+        if coordinate_note:
+            quality["coordinate_note"] = coordinate_note
         quality["requested_end"] = end_time
         quality["evaluated_until"] = quality_end
         oldest_fetch = min(block.fetched_at for block in blocks)

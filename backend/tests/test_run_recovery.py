@@ -216,6 +216,11 @@ class RunRecoveryTests(unittest.TestCase):
                 self.assertEqual(history['conclusions'][0]['begin_time'], '2026-11-01 00:00:00')
                 records = [row for row in await storage.station_records(STATION) if str(row['session_id']) == session]
                 self.assertEqual([row['anchor_id'] for row in records], ['question-1'])
+                await storage.update(session, None, True)
+                self.assertFalse(any(str(row['session_id']) == session for row in await storage.station_records(STATION)))
+                self.assertNotIn(history['conclusions'][0], (await storage.station_history(STATION))['conclusions'])
+                await storage.update(session, None, False)
+                self.assertIn(history['conclusions'][0], (await storage.station_history(STATION))['conclusions'])
         run_async(scenario)
 
     def test_fork_prunes_conclusions_of_the_replaced_branch(self):

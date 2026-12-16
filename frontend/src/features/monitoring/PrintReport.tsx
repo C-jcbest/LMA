@@ -1,3 +1,4 @@
+import { ReviewFigures } from './ReviewFigures';
 import { useEffect, useMemo, useRef, type FC } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuiState } from '@assistant-ui/react';
@@ -259,13 +260,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
 
       {cited.map(({number, step}) => {
         if (step.envelope?.kind !== 'navr_review') return null;
-        const review = step.envelope.data;
-        return review.images.map((src, i) => (
-          <figure key={step.toolCallId + i}>
-            <img src={src} alt={i ? '局部窗口' : '日位移总览'} />
-            <figcaption>依据 [{number}]　{review.station_name} · {i ? '候选局部图' : '日位移总览'}，第 0 天为 {review.origin}。阴影为候选范围。</figcaption>
-          </figure>
-        ));
+        return <ReviewFigures key={step.toolCallId} review={step.envelope.data} citation={number} print />;
       })}
       {(figures.length > 0 || showMap) && (
         <section className="print-report-figures">

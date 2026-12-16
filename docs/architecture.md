@@ -53,6 +53,7 @@
 
 - 工具使用 Pydantic schema、`content_and_artifact` 和官方 `ToolMessage.status`。content 只给模型判断所需的事实；artifact 只承载可发往客户端的展示数据，不含秘密、请求 URL 或原始异常。展示契约由 [artifacts.py](../backend/app/agent/artifacts.py) 与 [envelope.ts](../frontend/src/types/envelope.ts) 定义，前端在 [artifacts.ts](../frontend/src/features/monitoring/artifacts.ts) 集中校验。
 - 依据种类：gnss_series、weather、site_environment、computation、station_list、acquisition_failure；conclusions 是留档，不可引用。依据编号由 tool_call_id 确定性派生（`E` + 6 位），只在模型调用边界附加，不写入 checkpoint 正文。
+- observations.comparable_points 统一检查登记参考与观测坐标的一致性。普通查询、测点页和 NAVR 共用清洗后的序列。巡检的数值与图形判读共用相同筛选结果。日位移图以可比首日为原点，日期总览和候选局部图使用按缺口分段的 17 日中位线。红三角标记超出图幅的观测。报告与前端共用图注。
 - 位移 artifact 只保存清洗后的观测点（`points`）一份；对比站的观测与固定参考放在 `comparisons.snapshots`、`comparisons.references`，不重复保存主站。特征中不逐方向保存有效时刻列表，可由 points 复原。
 - SSE 运行期间只实时转发消息事件，完整图状态（含全部依据）只在本轮结束和接回时各发送一次。
 - 结论登记只校验可确定的条件（测点有依据、数据型状态有覆盖窗口的位移数据且窗内同一分量至少有两个不同的有效观测时刻）。登记成功且同一回复已有正文时由 LmaMiddleware `jump_to: end` 结束本轮，没有正文则回到模型补写。

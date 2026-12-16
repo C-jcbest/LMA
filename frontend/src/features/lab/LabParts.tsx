@@ -1,3 +1,4 @@
+import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useState, type CSSProperties, type FC } from 'react';
 import type { DataMessagePartProps } from '@assistant-ui/react';
 import { ChevronDownIcon } from 'lucide-react';
@@ -275,7 +276,7 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
                 <p>可评估时段内未检出长期活动区间。</p>
               )}
               {data.navr?.intervals.map((period) => <p key={period}>{period}</p>)}
-              {data.navr?.images.map((src, i) => <img key={i} loading="lazy" src={src} alt={i ? '候选局部图' : '日位移总览'} className="my-2 rounded-lg" />)}
+              {data.navr && <ReviewFigures review={data.navr} />}
               {data.navr?.limitations.map((note) => <p key={note}>{note}</p>)}
               {data.context_notes?.map((note) => <p key={note}>{note}</p>)}
             </details>

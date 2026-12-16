@@ -226,6 +226,7 @@ def _model_feature(feature: dict) -> dict:
 
 def _model_quality(quality: dict) -> dict:
     return {
+        "coordinate_note": quality.get("coordinate_note"),
         "expected_samples": quality["expected"],
         "missing_samples": quality["missing"],
         "evaluated_until": quality.get("evaluated_until"),

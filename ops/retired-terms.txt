@@ -40,3 +40,5 @@ lab_label  # 由 lab_summary 同时读取巡检标题和终态
 _display_range  # 视觉曲线以中位线与差分噪声确定显示范围
 _percentile  # 移除视觉曲线分位数裁切
 withoutEchoedEvidenceMarkers  # observationMarkdown 同时规范数值区间符号
+daily_noise  # NAVR 图按各窗口分位数设置纵轴
+axis_limits  # 超出图幅的点以三角标记保留

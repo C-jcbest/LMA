@@ -72,6 +72,34 @@ def normalize_observations(points, begin_time=None, end_time=None):
     }
 
 
+# 仅隔离与登记参考相差千米级的坐标，不能把它当成形变报警或仪器精度阈值。
+COORDINATE_BREAK_METERS = 1000.0
+
+
+def comparable_points(points, reference):
+    """不跨明显不相容的坐标求差。原始数据不变，保留被排除记录的数量与时间范围。"""
+    kept = []
+    excluded = []
+    for point in points:
+        for axis in AXES:
+            base = reference.get(axis)
+            if base is None:
+                continue
+            value = finite_number(getattr(point, axis))
+            if value is not None and abs(value - base) >= COORDINATE_BREAK_METERS:
+                excluded.append(point.data_time)
+                break
+        else:
+            kept.append(point)
+    if not excluded:
+        return kept, None
+    dates = sorted(excluded)
+    return kept, (
+        f"{dates[0][:10]} 至 {dates[-1][:10]} 有 {len(dates)} 条记录与登记参考相差至少 1 km，"
+        "未纳入位移计算。需核对坐标基准及设备记录。"
+    )
+
+
 def sampling_calendar(begin_time, end_time, *, frequency_minutes=60, sample_times=None):
     """闭区间，固定每日时刻或从当日零时对齐的采样间隔。"""
     start = datetime.strptime(begin_time, TIME_FORMAT)

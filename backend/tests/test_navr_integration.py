@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from app.navr.review import Decision, Review, daily_values, detect, fuse, review_series
-from app.observations import Observation
+from app.observations import Observation, comparable_points
 
 
 def series(length):
@@ -19,10 +19,42 @@ def series(length):
         e += min(max(i - 320, 0), 130) * .00065
         points.append(Observation(data_time=f"{day} 15:00:00", e=100 + e, n=200 + n, u=300 + u))
     return SimpleNamespace(station=SimpleNamespace(station_uuid="demo", station_name="样本"),
-                           begin_time=points[0].data_time, end_time=points[-1].data_time, observations=points)
+                           begin_time=points[0].data_time, end_time=points[-1].data_time, observations=points, quality={})
 
 
 class NavrTests(unittest.IsolatedAsyncioTestCase):
+    async def test_incompatible_prefix_cannot_create_a_year_or_compress_the_curve(self):
+        data = series(468)
+        prefix = [Observation(p.data_time, n=1_200_000, e=-880_000, u=2000) for p in data.observations[:5]]
+        points = prefix + data.observations[116:]
+        data.observations, note = comparable_points(points, {"n": 200, "e": 100, "u": 300})
+        data.quality = {"coordinate_note": note}
+        result = await review_series(data)
+        self.assertEqual(result["state"], "insufficient")
+        self.assertEqual(result["span"], 352)
+        self.assertEqual(result["origin"], "2022-04-27")
+        self.assertIn("5 条记录", " ".join(result["limitations"]))
+        self.assertEqual(len(result["images"]), 1)
+        self.assertEqual(result["intervals"], [])
+        _, values = daily_values(data)
+        self.assertLess(np.max(np.abs(values)), 100)
+
+    async def test_unknown_reference_cannot_hide_coordinate_discontinuity(self):
+        data = series(750)
+        data.observations[0] = Observation(data.begin_time, n=1_200_000, e=-880_000, u=2000)
+        result = await review_series(data)
+        self.assertEqual(result["state"], "insufficient")
+        self.assertIn("千米", " ".join(result["limitations"]))
+        self.assertFalse(result["images"])
+
+    def test_median_never_mix_samples_across_gaps(self):
+        from app.navr.plots import running_median
+        data = np.zeros((11, 3))
+        data[5] = np.nan
+        data[6:] = 20
+        smooth = running_median(data)
+        np.testing.assert_allclose(smooth, data, equal_nan=True)
+
     async def test_short_or_sparse_history_cannot_mean_quiet(self):
         short = series(90)
         sparse = series(740)

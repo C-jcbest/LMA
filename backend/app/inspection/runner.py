@@ -10,7 +10,7 @@ import httpx
 
 from app.beidou.client import BeidouApiError, BeidouClient
 from app.beidou.schemas import GnssDataPoint, Station
-from app.observations import station_reference
+from app.observations import comparable_points, station_reference
 from app.business_time import TIME_FORMAT, business_now
 from app.inspection.screening import (
     Finding,
@@ -52,7 +52,14 @@ async def screen_with_points(
     if long_points is None and recent_points is None:
         return ScreeningResult("暂无法分析", ["监测平台数据暂不可用"]), [], []
     try:
-        result = screen_station(long_points or [], recent_points or [], station_reference(station), now)
+        reference = station_reference(station)
+        daily, daily_note = comparable_points(long_points or [], reference)
+        hourly, hourly_note = comparable_points(recent_points or [], reference)
+        result = screen_station(daily, hourly, reference, now)
+        for window, note in (("long", daily_note), ("recent", hourly_note)):
+            if note:
+                result.findings.append(Finding("data", "quality", note, window=window))
+                result.reasons.append(note)
         if long_points is None or recent_points is None:
             missing = "长期" if long_points is None else "近期"
             note = f"{missing}窗口取数失败"
@@ -61,7 +68,7 @@ async def screen_with_points(
             result.findings = [item for item in result.findings if item.window != missing_window]
             result.findings.insert(0, Finding("data", "quality", note, window=missing_window))
             result.reasons = [item.text for item in result.findings]
-        return result, long_points or [], recent_points or []
+        return result, daily, hourly
     except Exception:
         logger.exception("inspection screening failed: %s", station.station_uuid)
         return ScreeningResult("暂无法分析", ["该测点初筛计算失败"]), [], []

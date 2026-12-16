@@ -157,7 +157,7 @@ class SessionStorage:
                        WHERE session_id = r.session_id AND station_uuid = r.station_uuid
                        ORDER BY created_at DESC LIMIT 1
                    ) c ON true
-                   WHERE r.station_uuid = %s ORDER BY r.created_at DESC LIMIT %s""",
+                   WHERE r.station_uuid = %s AND NOT s.archived ORDER BY r.created_at DESC LIMIT %s""",
                 (station_uuid, limit),
             )
             return await cursor.fetchall()
@@ -169,7 +169,7 @@ class SessionStorage:
                 """SELECT c.status, c.reason, c.detail->>'begin_time' AS begin_time, c.detail->>'end_time' AS end_time,
                           c.created_at AS recorded_at, s.name AS session_name
                    FROM lma_station_results c JOIN lma_sessions s ON s.id = c.session_id
-                   WHERE c.station_uuid = %s ORDER BY c.created_at DESC LIMIT %s""",
+                   WHERE c.station_uuid = %s AND NOT s.archived ORDER BY c.created_at DESC LIMIT %s""",
                 (station_uuid, _HISTORY_LIMIT),
             )
             conclusions = await cursor.fetchall()
@@ -199,7 +199,7 @@ class SessionStorage:
                 query = search.strip()
                 cursor = await connection.execute(
                     """SELECT s.* FROM lma_sessions s
-                       WHERE (%s::text IS NULL OR (s.station_uuid = %s AND s.archived = false))
+                       WHERE NOT s.archived AND (%s::text IS NULL OR s.station_uuid = %s)
                          AND (strpos(lower(s.name), lower(%s)) > 0
                            OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
                              AND strpos(lower(r.station_name), lower(%s)) > 0)

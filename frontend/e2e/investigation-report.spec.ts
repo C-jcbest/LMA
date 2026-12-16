@@ -680,3 +680,30 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   await page.getByRole('button', { name: '导出巡检 PDF' }).click();
   await (await pdf).saveAs(test.info().outputPath('监测巡检报告.pdf'));
 });
+
+test('观测不足仍能查看实测图，手机放大后可以返回原位置', async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const history = [
+    messages[0],
+    { type: 'ai', id: 'review', content: '', tool_calls: [{ id: 'review-call', name: 'review_deformation_intervals', args: {} }] },
+    { type: 'tool', id: 'review-result', name: 'review_deformation_intervals', tool_call_id: 'review-call', content: '',
+      artifact: { version: 1, status: 'partial', evidence_id: 'Eeff124', kind: 'navr_review', data: {
+        ...support, station_name: '测试点 A', origin: '2025-12-29', state: 'insufficient',
+        intervals: [], candidates: [], anchors: [], images: [preview], limitations: ['可比观测不足一年'],
+      } } },
+    { type: 'ai', id: 'review-reply', content: '本次未进行长期判读。[1](#evidence-Eeff124)' },
+  ];
+  await page.route('**/api/sessions/report-session/state', (route) =>
+    route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
+  await page.goto('/?threadId=report-session');
+  const expand = page.getByRole('button', { name: '放大查看测试点 A · 日位移总览' });
+  await expand.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/相对 2025-12-29/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(expand).toBeFocused();
+});

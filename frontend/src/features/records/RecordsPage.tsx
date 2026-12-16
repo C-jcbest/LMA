@@ -18,6 +18,7 @@ export const RecordsPage: FC = () => {
   const { showConversation } = useNavigation();
   const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
   const threadItems = useAuiState((s) => s.threads.threadItems);
+  const threadIds = useAuiState((s) => s.threads.threadIds);
   const verdicts = useSessionVerdicts();
 
   const filterOptions = useMemo<SegmentedOption[]>(() => {
@@ -25,7 +26,9 @@ export const RecordsPage: FC = () => {
     for (const option of BASE_FILTER_OPTIONS) {
       counts.set(option.value, 0);
     }
+    const visible = new Set(threadIds);
     for (const item of threadItems) {
+      if (!visible.has(item.id)) continue;
       const verdict = verdicts.get(item.remoteId ?? item.id);
       for (const option of BASE_FILTER_OPTIONS) {
         if (matchesSessionStatusFilter(verdict, option.value)) {
@@ -40,7 +43,7 @@ export const RecordsPage: FC = () => {
         label: option.label,
         count: threadItems.length > 0 ? counts.get(option.value) : undefined,
       }));
-  }, [threadItems, verdicts, statusFilter]);
+  }, [threadIds, threadItems, verdicts, statusFilter]);
 
   return (
     <section aria-label="调查记录" className="page-column flex h-full flex-col">
