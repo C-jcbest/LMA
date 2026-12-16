@@ -587,7 +587,7 @@ export function investigationReport(parts: readonly PartState[], history: readon
     sections.push('## 依据\n\n' + descriptions.join('\n\n'));
   }
   const evidenceStations = collectStations([...numbers.keys()].map((id) => sources.get(id)!));
-  return { body, cited, stations, evidenceStations, markdown: sections.join('\n\n') };
+  return { body, cited, stations, evidenceStations, hasMissingEvidence: ids.size !== cited.length, markdown: sections.join('\n\n') };
 }
 
 export function answerToMarkdown(parts: readonly PartState[]): string {

@@ -6,6 +6,7 @@ const session = {
   created_at: '2026-11-09T00:00:00Z', updated_at: '2026-11-09T01:00:00Z',
 };
 
+const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const axisSummary = { count: 2, change: 0.002 };
 const support = {
   evidence_id: 'E123abc', station_uuid: '11111111-1111-1111-1111-111111111111',
@@ -665,7 +666,11 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   ];
   await page.route('**/api/sessions/report-session/state', (route) =>
     route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
-  await page.route('**/api/lab/inspections/batch1/report', (route) => route.fulfill({json: batch}));
+  const requested: string[] = [];
+  await page.route('**/api/lab/inspections/batch1/report*', (route) => {
+    requested.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: batch });
+  });
   await page.goto('/?threadId=report-session');
   const markdownFile = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Markdown', exact: true }).click();
@@ -679,12 +684,16 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   const pdf = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出巡检 PDF' }).click();
   await (await pdf).saveAs(test.info().outputPath('监测巡检报告.pdf'));
+  expect(requested).toEqual(['?include_images=false']);
+  const illustrated = page.waitForEvent('download');
+  await page.getByRole('button', { name: '含附图 PDF' }).click();
+  expect((await illustrated).suggestedFilename()).toContain('含附图');
+  expect(requested).toEqual(['?include_images=false', '']);
 });
 
 test('观测不足仍能查看实测图，手机放大后可以返回原位置', async ({ page }) => {
   await mockApi(page);
   await page.setViewportSize({ width: 375, height: 812 });
-  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const history = [
     messages[0],
     { type: 'ai', id: 'review', content: '', tool_calls: [{ id: 'review-call', name: 'review_deformation_intervals', args: {} }] },
@@ -706,4 +715,60 @@ test('观测不足仍能查看实测图，手机放大后可以返回原位置',
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
   await expect(expand).toBeFocused();
+});
+
+test('同窗长期复核只输出可核算的观测摘要，跨窗保留回答和原始限制', async ({ page }) => {
+  await mockApi(page);
+  const daily = gnssResult('daily', support.begin_time);
+  const data = daily.artifact.data;
+  const window = { begin_time: '2026-11-01 15:00:00', end_time: '2026-11-03 15:00:00' };
+  const series = {
+    ...daily,
+    artifact: {
+      ...daily.artifact, evidence_id: 'Eaa1122',
+      data: {
+        ...data, ...window,
+        points: data.points.map((point) => ({ ...point, time: point.time.replace('00:00:00', '15:00:00') })),
+        sampling: { mode: 'sample_times', sample_times: ['15:00'] },
+        quality: { expected: 3, missing: 1, coordinate_excluded: 1, off_calendar: 0, coordinate_note: '核对坐标基准' },
+      },
+    },
+  };
+  const review = {
+    ...support, ...window, station_name: '测试点 A', state: 'insufficient', origin: '2026-11-01', span: 3,
+    intervals: [], candidates: [], anchors: [], images: [preview],
+    limitations: ['可比观测不足一年', '核对坐标基准'],
+  };
+  await page.route('**/api/sessions/report-session/state', (route) => route.fulfill({ json: {
+    values: { messages: [
+      messages[0],
+      { type: 'ai', id: 'query', content: '', tool_calls: [
+        { id: 'daily', name: 'get_displacement', args: {} },
+        { id: 'review', name: 'review_deformation_intervals', args: {} },
+      ] },
+      series,
+      { type: 'tool', id: 'review-result', name: 'review_deformation_intervals', tool_call_id: 'review', content: '',
+        artifact: { version: 1, status: 'partial', evidence_id: 'Ebb1122', kind: 'navr_review', data: review } },
+      { type: 'ai', id: 'reply', content: '复核原文 [1](#evidence-Eaa1122) [2](#evidence-Ebb1122)' },
+    ] }, latest_run: null,
+  } }));
+  async function markdown() {
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', { name: '导出为 Markdown' }).last().click();
+    return readFile((await (await file).path())!, 'utf8');
+  }
+  await page.goto('/?threadId=report-session');
+  const text = await markdown();
+  expect(text).toContain('暂不能判断长期活动区间 [2]');
+  expect(text).toContain('首末有效观测净变化 [1]');
+  expect(text).toContain('+2.0 mm');
+  expect(text).toContain('坐标不相容 1 天，其余缺测 0 天');
+  expect(text.split('核对坐标基准')).toHaveLength(2);
+  expect(text).not.toContain('复核原文');
+
+  review.begin_time = '2026-10-01 00:00:00';
+  await page.reload();
+  const full = await markdown();
+  expect(full).toContain('复核原文 [1] [2]');
+  expect(full).not.toContain('复核摘要');
 });

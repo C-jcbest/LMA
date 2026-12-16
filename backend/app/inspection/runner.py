@@ -10,7 +10,7 @@ import httpx
 
 from app.beidou.client import BeidouApiError, BeidouClient
 from app.beidou.schemas import GnssDataPoint, Station
-from app.observations import comparable_points, station_reference
+from app.observations import comparable_points, coordinate_note, station_reference
 from app.business_time import TIME_FORMAT, business_now
 from app.inspection.screening import (
     Finding,
@@ -53,10 +53,11 @@ async def screen_with_points(
         return ScreeningResult("暂无法分析", ["监测平台数据暂不可用"]), [], []
     try:
         reference = station_reference(station)
-        daily, daily_note = comparable_points(long_points or [], reference)
-        hourly, hourly_note = comparable_points(recent_points or [], reference)
+        daily, daily_excluded = comparable_points(long_points or [], reference)
+        hourly, hourly_excluded = comparable_points(recent_points or [], reference)
         result = screen_station(daily, hourly, reference, now)
-        for window, note in (("long", daily_note), ("recent", hourly_note)):
+        for window, excluded in (("long", daily_excluded), ("recent", hourly_excluded)):
+            note = coordinate_note(excluded)
             if note:
                 result.findings.append(Finding("data", "quality", note, window=window))
                 result.reasons.append(note)

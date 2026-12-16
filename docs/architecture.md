@@ -88,7 +88,9 @@
 - 初筛结果除 reasons 句子外带结构化 findings（类型、调查理由或数据质量、方向、窗口、幅度），与巡检结果一起存入 `lma_inspection_stations.findings`；今日页、测点列表和测点页按 findings 显示短标签，reasons 只供问题推荐和没有结构化线索的“暂无法分析”说明。 单站、分组在最新批次上复查时只更新对应行的 `rechecked_at`，不改批次完成时间；推荐、以往结论查询与跟进状态使用测点实际复查时间。
 - 按范围巡检是生成式 UI：[lab.py](../backend/app/inspection/lab.py) 的 LangGraph 图先写入一条助手消息，再用官方 `push_ui_message` 把汇总卡片和测点行挂到这条消息上，逐站合并更新；SSE 转发 `custom` 事件，前端以独立的 assistant-ui LangGraph Runtime 把组件变成 data part 渲染。组件存于图状态 `ui`，刷新或重连时从 checkpoint 与 Run 缓存恢复，完成后把本次初筛结果同步写回 `lma_inspections` / `lma_inspection_stations` 供今日页与测点列表展示；同一时间只跑一次，支持随时取消。视觉初判（[vision.py](../backend/app/inspection/vision.py)）在服务器上用同一截止时间绘制日、小时双窗图，每个有观测的测点最多一次判读，图和初筛结论独立，未配置时只显示初筛。未能同步数值结果时保留判读行，显示未同步，运行记为失败。见 [独立视觉判读](decisions/0014-independent-visual-review.md)。
 
-对话的 run_inspection 与按范围巡检共用后台任务，与普通初筛互斥。长期趋势或加速触发单站复核，查询两年历史、上次调查、降雨与地形。导出使用对应批次已完成的图快照，不从今日最新记录重建。对话读取去除图片的 inspection_brief，按需导出 PDF 或 Markdown。
+对话的 run_inspection 与按范围巡检共用后台任务，与普通初筛互斥。长期趋势或加速触发单站复核，查询两年历史、上次调查、降雨与地形。导出使用对应批次已完成的图快照，不从今日最新记录重建。对话读取去除图片的 inspection_brief。巡检报告接口按 include_images 选择是否传送图像，简版 PDF 和 Markdown 共用不带图像的结果。前端按批次及是否含图缓存一分钟，附图版独立请求，不改写巡检快照。
+
+调查导出在用户点击时从当前可见对话分支解析引用。单站长期复核无法判读、恰好引用同站同窗日序列和复核结果时，若未抽稀且观测、采样日历、复核跨度与引用完整匹配，报告可合成观测摘要。独立多源、缺失依据、已登记结论等情况保留完整调查材料。复制仍使用回答正文。
 
 ## 前端展示
 

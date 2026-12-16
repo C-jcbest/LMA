@@ -91,10 +91,14 @@ def comparable_points(points, reference):
                 break
         else:
             kept.append(point)
+    return kept, excluded
+
+
+def coordinate_note(excluded):
     if not excluded:
-        return kept, None
+        return None
     dates = sorted(excluded)
-    return kept, (
+    return (
         f"{dates[0][:10]} 至 {dates[-1][:10]} 有 {len(dates)} 条记录与登记参考相差至少 1 km，"
         "未纳入位移计算。需核对坐标基准及设备记录。"
     )
@@ -126,7 +130,9 @@ def sampling_calendar(begin_time, end_time, *, frequency_minutes=60, sample_time
     return sorted(set(moment.strftime(TIME_FORMAT) for moment in moments))
 
 
-def observation_quality(points, begin_time, end_time, *, frequency_minutes=60, sample_times=None, cleaning=None):
+def observation_quality(
+    points, begin_time, end_time, *, frequency_minutes=60, sample_times=None, cleaning=None, excluded_times=(),
+):
     expected = sampling_calendar(begin_time, end_time, frequency_minutes=frequency_minutes, sample_times=sample_times)
     expected_set = set(expected)
     by_time = {point.data_time: point for point in points}
@@ -140,6 +146,8 @@ def observation_quality(points, begin_time, end_time, *, frequency_minutes=60, s
         }
     missing = [time for time in expected if time not in by_time or all(getattr(by_time[time], axis) is None for axis in AXES)]
     missing_set = set(missing)
+    # 同一时刻只计一次。日历外的记录可提示核查，但不能从应采数中扣除。
+    excluded = missing_set.intersection(excluded_times)
     gaps = []
     index = 0
     while index < len(expected):
@@ -169,6 +177,7 @@ def observation_quality(points, begin_time, end_time, *, frequency_minutes=60, s
         "requested_begin": begin_time, "requested_end": end_time,
         "calendar": {"frequency_minutes": None if sample_times else frequency_minutes, "sample_times": sample_times},
         "expected": len(expected), "axes": axes, "missing": len(missing),
+        "coordinate_excluded": len(excluded),
         "off_calendar": sum(time not in expected_set for time in by_time),
         "gaps": gaps[:100], "gap_count": len(gaps), "gaps_truncated": len(gaps) > 100,
         "cleaning": cleaning or {},

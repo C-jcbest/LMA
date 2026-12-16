@@ -1,10 +1,11 @@
 import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useState, type CSSProperties, type FC } from 'react';
 import type { DataMessagePartProps } from '@assistant-ui/react';
-import { ChevronDownIcon } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Maximize2 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useNavigation } from '@/app/navigation';
-import { EASE_IN, EASE_OUT, SPRING_SNAPPY } from '@/components/ui/motion-primitives';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { SPRING_SNAPPY } from '@/components/ui/motion-primitives';
 import { Progress } from '@/components/ui/progress';
 import { formatMillimeters, StatusDot } from '@/features/monitoring/status';
 import { TrendLine } from '@/features/monitoring/TrendLine';
@@ -146,8 +147,7 @@ export const InspectionSummaryPart: FC<DataMessagePartProps<SummaryProps>> = ({ 
   );
 };
 
-const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
-  const [showImage, setShowImage] = useState(false);
+const VisionVerdict: FC<{ vision: VisionProps; station: string }> = ({ vision, station }) => {
   if (vision.status === 'skipped') {
     return null;
   }
@@ -166,41 +166,29 @@ const VisionVerdict: FC<{ vision: VisionProps }> = ({ vision }) => {
         <span className={cn('font-medium text-foreground', vision.additional && 'text-status-attention')}>
           {vision.additional ? '视觉补充线索' : '视觉初判'} · {vision.shape}
         </span>
-        <span>把握 {vision.confidence}</span>
+        {vision.confidence === '低' && <span>置信度低</span>}
         {vision.data_quality === '可疑' && <span className="text-status-attention">数据可疑</span>}
       </p>
       <p className="mt-1 text-sm leading-relaxed">{vision.summary}</p>
       {vision.image && (
-        <>
-          <button
-            type="button"
-            aria-expanded={showImage}
-            onClick={(event) => {
-              event.stopPropagation();
-              setShowImage((current) => !current);
-            }}
-            className="mt-1 inline-flex min-h-8 items-center gap-1 rounded-md text-xs text-muted-foreground transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            查看曲线
-            <ChevronDownIcon aria-hidden className={cn('size-3.5 transition-transform duration-200', showImage && 'rotate-180')} />
-          </button>
-          <AnimatePresence initial={false}>
-            {showImage && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto', transition: EASE_OUT }}
-                exit={{ opacity: 0, height: 0, transition: EASE_IN }}
-                className="overflow-hidden"
-              >
-                <img
-                  src={vision.image}
-                  alt="视觉模型判读的位移曲线"
-                  className="mt-1 w-full rounded-md border dark:invert-[0.91] dark:hue-rotate-180"
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </>
+        <Dialog>
+          <DialogTrigger asChild>
+            <button
+              type="button"
+              aria-label={'查看曲线 · ' + station}
+              className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              查看曲线 <Maximize2 className="size-3.5" aria-hidden />
+            </button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-3 p-4 sm:max-w-[min(95vw,78rem)] sm:p-6">
+            <DialogTitle className="pe-8 text-base">{station} · 巡检曲线</DialogTitle>
+            <div className="min-w-0 overflow-auto overscroll-contain rounded-lg" tabIndex={0}>
+              <img src={vision.image} alt="巡检时的位移曲线" className="w-full min-w-160" />
+            </div>
+            <DialogDescription>{vision.summary}</DialogDescription>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );
@@ -268,7 +256,7 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
             </button>
           )}
           {quality && <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">数据质量：{quality}</p>}
-          {data.vision && <VisionVerdict vision={data.vision} />}
+          {data.vision && <VisionVerdict vision={data.vision} station={data.station_name} />}
           {(data.navr || data.context_notes) && (
             <details className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
               <summary className="cursor-pointer font-medium">长期复核</summary>

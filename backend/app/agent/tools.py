@@ -94,7 +94,9 @@ async def get_displacement(
     结果字段：
     - reference_m：获取时平台登记的固定参考坐标（m），平台不提供变更历史；为 null 的方向累计偏移未知。
     - quality：按请求采样日历统计到当前时间（evaluated_until 为实际统计终点，未来时刻不算缺测），
-      expected_samples 应有样本数，missing_samples 缺测数，gaps 给出连续缺测段内首末缺测时刻（含首尾）。
+      expected_samples 应采数，unavailable_samples 为三向均不可用的时刻数，等于坐标不相容排除数
+      coordinate_excluded_samples 加其余缺测数 missing_samples。gaps 和各方向 missing 均已包含坐标排除，
+      不重复相加。坐标异常记录的总条数可能含日历外记录。
     - features 按方向（n 北向、e 东向、u 垂向、h 水平合成、d 三维合成）给出：
       count 有效点数；effective_span_hours 首末有效点跨度；
       cum_start_mm / cum_end_mm 窗口首末点相对固定参考的累计偏移；net_change_mm 窗口末点减首点；
@@ -228,7 +230,9 @@ def _model_quality(quality: dict) -> dict:
     return {
         "coordinate_note": quality.get("coordinate_note"),
         "expected_samples": quality["expected"],
-        "missing_samples": quality["missing"],
+        "unavailable_samples": quality["missing"],
+        "coordinate_excluded_samples": quality["coordinate_excluded"],
+        "missing_samples": quality["missing"] - quality["coordinate_excluded"],
         "evaluated_until": quality.get("evaluated_until"),
         "axes": {axis: {"valid": item["valid"], "missing": item["missing"]} for axis, item in quality["axes"].items()},
         "gap_count": quality["gap_count"],

@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from app.navr.review import Decision, Review, daily_values, detect, fuse, review_series
-from app.observations import Observation, comparable_points
+from app.observations import Observation, comparable_points, coordinate_note
 
 
 def series(length):
@@ -27,8 +27,8 @@ class NavrTests(unittest.IsolatedAsyncioTestCase):
         data = series(468)
         prefix = [Observation(p.data_time, n=1_200_000, e=-880_000, u=2000) for p in data.observations[:5]]
         points = prefix + data.observations[116:]
-        data.observations, note = comparable_points(points, {"n": 200, "e": 100, "u": 300})
-        data.quality = {"coordinate_note": note}
+        data.observations, excluded = comparable_points(points, {"n": 200, "e": 100, "u": 300})
+        data.quality = {"coordinate_note": coordinate_note(excluded)}
         result = await review_series(data)
         self.assertEqual(result["state"], "insufficient")
         self.assertEqual(result["span"], 352)

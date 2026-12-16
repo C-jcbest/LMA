@@ -6,6 +6,27 @@ from app.observations import normalize_observations, observation_quality
 from test_inspection_screening import NOW, point
 
 class NumericalTests(unittest.TestCase):
+    def test_coordinate_exclusions_partition_unavailable_calendar_slots(self):
+        from app.agent.tools import _model_quality
+        from app.observations import Observation, comparable_points
+
+        points = [
+            Observation("2026-01-01 15:00:00", 1000, 2000, 0),
+            Observation("2026-01-02 14:00:00", 2000, 0, 0),
+            Observation("2026-01-03 15:00:00", None, 1, 2),
+        ]
+        kept, excluded = comparable_points(points, {"n": 0, "e": 0})
+        quality = observation_quality(
+            kept, points[0].data_time, points[-1].data_time, sample_times=["15:00"], excluded_times=excluded,
+        )
+        facts = _model_quality(quality)
+        self.assertEqual(facts["expected_samples"], 3)
+        self.assertEqual(facts["unavailable_samples"], 2)
+        self.assertEqual(facts["coordinate_excluded_samples"], 1)
+        self.assertEqual(facts["missing_samples"], 1)
+        self.assertEqual(facts["axes"]["n"]["missing"], 3)
+        self.assertEqual(facts["gaps"][0]["missing_count"], 2)
+
     def test_daily_calendar_missing_points_do_not_invent_continuous_outage_duration(self):
         from app.observations import normalize_observations, observation_quality
         start = NOW.replace(hour=0)

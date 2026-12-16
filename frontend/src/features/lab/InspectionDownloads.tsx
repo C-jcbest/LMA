@@ -1,3 +1,5 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
 import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -6,13 +8,18 @@ import { Button } from '@/components/ui/button';
 import type { InspectionReport } from '@/types/envelope';
 import { downloadReport } from '../monitoring/download-report';
 
-function stationNotes(row: InspectionReport['rows'][number]) {
-  const notes = row.triggers.map((item) => item.text);
-  if (row.quality.length) {
-    notes.push('观测质量　' + row.quality.map((item) => item.text).join('；'));
-  }
-  if (row.change) {
-    notes.unshift('90 天窗口内净变化最大的分量　' + row.change.axis + ' ' + row.change.millimeters + ' mm');
+type Row = InspectionReport['rows'][number];
+const FORMATS = [
+  { format: 'pdf', label: '导出巡检 PDF' },
+  { format: 'illustrated', label: '含附图 PDF' },
+  { format: 'markdown', label: 'Markdown' },
+] as const;
+type Format = typeof FORMATS[number]['format'];
+
+function stationNotes(row: Row, detailed: boolean) {
+  const notes: string[] = [];
+  if (row.triggers.length) {
+    notes.push(row.triggers.map((item) => item.text).join('；'));
   }
   if (row.vision?.summary) {
     notes.push('曲线初判　' + row.vision.summary);
@@ -26,7 +33,14 @@ function stationNotes(row: InspectionReport['rows'][number]) {
     }
     notes.push(...row.navr.limitations);
   }
-  return [...notes, ...(row.context_notes ?? [])];
+  const spikes = row.quality.filter((item) => item.kind === 'spike');
+  const compact = !detailed && spikes.length > 1;
+  const quality = row.quality.filter((item) => !compact || item.kind !== 'spike').map((item) => item.text);
+  if (compact) {
+    quality.push(spikes.length + ' 项瞬时跳点，随后恢复');
+  }
+  if (quality.length) notes.push('观测质量　' + quality.join('；'));
+  return [...new Set([...notes, ...(row.context_notes ?? [])])];
 }
 
 function cutoffText(report: InspectionReport) {
@@ -49,53 +63,118 @@ function overview(report: InspectionReport) {
   return [report.label, report.total + ' 个测点', ...statuses].join('　');
 }
 
-function priorities(report: InspectionReport) {
-  return report.rows.filter((row) => row.screening === '建议调查').map((row) => ({
-    name: [row.group_name, row.station_name].filter(Boolean).join(' · '),
-    reason: row.triggers[0]?.text ?? row.quality[0]?.text ?? '待人工核对',
-  }));
-}
-
-function qualityOnly(row: InspectionReport['rows'][number]) {
-  return ['数据不足', '暂无法分析'].includes(row.screening)
-    && !row.change && !row.triggers.length && row.quality.length > 0
-    && !row.vision?.summary && !row.navr && !row.context_notes?.length;
-}
-
-function stationTitle(row: InspectionReport['rows'][number]) {
-  return [row.group_name, row.station_name, row.screening].filter(Boolean).join(' · ');
+function reportSections(report: InspectionReport, detailed: boolean) {
+  const groups = new Map<string, Row[]>();
+  for (const row of report.rows) {
+    const title = row.screening === '建议调查' ? '优先复核' : row.screening;
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title)!.push(row);
+  }
+  return Array.from(groups, ([title, rows]) => {
+    const entries = [];
+    const shared = new Map<string, string[]>();
+    for (const row of rows) {
+      const notes = stationNotes(row, detailed);
+      const group = row.group_name !== report.label ? row.group_name : '';
+      const names = [row.station_name];
+      const change = row.change ? '90 天净变化最大分量　' + row.change.axis + ' ' + row.change.millimeters + ' mm' : '';
+      // 仅合并同组、同一状态、原因完全一致且无独立判读的缺数据测点。
+      if (['数据不足', '暂无法分析'].includes(row.screening) && !change && !row.triggers.length
+        && !row.navr && !row.vision?.summary && !row.context_notes?.length && row.quality.length) {
+        const key = JSON.stringify([group, notes]);
+        const prior = shared.get(key);
+        if (prior) {
+          prior.push(row.station_name);
+          continue;
+        }
+        shared.set(key, names);
+      }
+      entries.push({ names, group, change, notes });
+    }
+    return { title, entries };
+  });
 }
 
 export function inspectionMarkdown(report: InspectionReport) {
   const lines = ['# 监测巡检报告', overview(report), cutoffText(report)];
-  const focus = priorities(report);
-  if (focus.length) {
-    lines.push('## 优先复核', focus.map((item) => '- ' + item.name + '　' + item.reason).join('\n'));
-  }
-  for (const row of report.rows) {
-    lines.push('## ' + stationTitle(row), ...stationNotes(row));
+  for (const { title, entries } of reportSections(report, false)) {
+    lines.push('## ' + title);
+    for (const { names, group, change, notes } of entries) {
+      const label = [names.join('、'), group, change].filter(Boolean).join(' · ');
+      lines.push('### ' + label, ...notes);
+    }
   }
   return lines.map((line) => line.replaceAll('<', '&lt;').replaceAll('![', '\\![')).join('\n\n');
+}
+
+function BatchContents({ report, illustrated }: { report: InspectionReport; illustrated: boolean }) {
+  const figures = illustrated ? report.rows.filter(
+    (row) => row.navr?.images.length || (row.screening === '建议调查' && row.vision?.image),
+  ) : [];
+  return (
+    <>
+      <header>
+        <h1>监测巡检报告</h1>
+        <p>{overview(report)}</p>
+        <p className="print-muted">{cutoffText(report)}</p>
+      </header>
+      {reportSections(report, illustrated).map(({ title, entries }) => (
+        <section className="print-batch" key={title}>
+          {entries.map(({ names, group, change, notes }, index) => (
+            <div data-keep-together key={index}>
+              {index === 0 && <h2>{title}</h2>}
+              <div className="print-batch-row">
+                <div>
+                  <b>{names.join('、')}　<span className="print-muted">{group}</span></b>
+                  {change && <span>{change}</span>}
+                </div>
+                {notes.map((note) => <p key={note}>{note}</p>)}
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
+      {figures.map((row, index) => (
+        <section key={index}>
+          {row.screening === '建议调查' && row.vision?.image && (
+            <figure>
+              <img src={row.vision.image} alt="位移曲线" />
+              <figcaption>{row.group_name}　{row.station_name}　巡检时的位移曲线</figcaption>
+            </figure>
+          )}
+          {row.navr && <ReviewFigures review={row.navr} print />}
+        </section>
+      ))}
+    </>
+  );
 }
 
 export function InspectionDownloads({ id }: { id: string }) {
   const client = useContext(LmaClientContext);
   const [report, setReport] = useState<InspectionReport>();
-  const [busy, setBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState<Format>();
   const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLElement>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
 
-  async function download(pdf: boolean) {
+  async function download(format: Format) {
     if (!client || busy) return;
     const controller = new AbortController();
     pending.current = controller;
-    setBusy(true);
+    setBusy(format);
     setFailed(false);
     try {
-      const batch = await client.inspectionReport(id, controller.signal);
-      if (pdf) {
+      const withImages = format === 'illustrated';
+      const batch = await queryClient.fetchQuery({
+        queryKey: ['inspection-report', id, withImages],
+        queryFn: ({ signal }) => client.inspectionReport(id, withImages, signal),
+        staleTime: 60_000,
+        gcTime: 60_000,
+      });
+      if (controller.signal.aborted) return;
+      if (format !== 'markdown') {
         setReport(batch);
         return;
       }
@@ -107,69 +186,44 @@ export function InspectionDownloads({ id }: { id: string }) {
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     }
-    setBusy(false);
+    setBusy(undefined);
   }
 
   useEffect(() => {
     if (!ref.current || !report) return;
     const controller = new AbortController();
-    void downloadReport(ref.current, controller.signal, '监测巡检报告.pdf').catch(() => {
+    const filename = busy === 'illustrated' ? '监测巡检报告（含附图）.pdf' : '监测巡检报告.pdf';
+    void downloadReport(ref.current, controller.signal, filename).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
     }).finally(() => {
       if (!controller.signal.aborted) {
-        setBusy(false);
+        setBusy(undefined);
         setReport(undefined);
       }
     });
     return () => controller.abort();
-  }, [report]);
+  }, [report, busy]);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void download(true)}>导出巡检 PDF</Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void download(false)}>Markdown</Button>
+      {FORMATS.map(({ format, label }) => (
+        <Button
+          key={format}
+          size="sm"
+          variant={format === 'pdf' ? 'outline' : 'ghost'}
+          disabled={!!busy}
+          aria-busy={busy === format}
+          onClick={() => void download(format)}
+        >
+          {busy === format && <Loader2 aria-hidden className="animate-spin" />}
+          {label}
+        </Button>
+      ))}
       {failed && <span role="alert" className="text-sm text-destructive">报告未能导出，请重试。</span>}
       {report && createPortal(
         <div className="print-report" aria-hidden>
           <article ref={ref} className="print-report-body">
-            <header>
-              <h1>监测巡检报告</h1>
-              <p>{overview(report)}</p>
-              <p className="print-muted">{cutoffText(report)}</p>
-            </header>
-            {report.attention > 0 && (
-              <table className="print-priorities">
-                <thead><tr><th>优先复核</th><th>主要线索</th></tr></thead>
-                <tbody>
-                  {priorities(report).map((item, index) => (
-                    <tr key={index}><td>{item.name}</td><td>{item.reason}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {report.rows.some(qualityOnly) && (
-              <table className="print-quality">
-                <thead><tr><th>观测受限</th><th>原因</th></tr></thead>
-                <tbody>
-                  {report.rows.filter(qualityOnly).map((row, index) => (
-                    <tr key={index}>
-                      <td>{stationTitle(row)}</td>
-                      <td>{row.quality.map((item) => item.text).join('；')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {report.rows.filter((row) => !qualityOnly(row)).map((row, i) => (
-              <section className="aui-md print-station" data-keep-together key={i}>
-                <h2>{stationTitle(row)}</h2>
-                {stationNotes(row).map((note, j) => <p key={j}>{note}</p>)}
-                {row.screening === '建议调查' && row.vision?.image && (
-                  <figure><img src={row.vision.image} alt="位移曲线" /><figcaption>{row.station_name}　巡检时的位移曲线</figcaption></figure>
-                )}
-                {row.navr && <ReviewFigures review={row.navr} print />}
-              </section>
-            ))}
+            <BatchContents report={report} illustrated={busy === 'illustrated'} />
           </article>
         </div>, document.body,
       )}

@@ -76,6 +76,9 @@ export interface GapArtifact {
   from: string;
   to: string;
   missing_hours: number | null;
+  first_missing_time?: string;
+  last_missing_time?: string;
+  missing_count?: number;
 }
 
 export type AxisFeature = Record<string, unknown>;
@@ -291,6 +294,7 @@ export interface NavrData {
   end_time: string;
   state: 'numeric' | 'partial' | 'insufficient' | 'reviewed';
   origin?: string;
+  span?: number;
   supported_days?: number;
   spike_days?: number;
   anchors: string[];
@@ -313,7 +317,7 @@ export interface InspectionReport {
     screening: string;
     change?: {axis: string; millimeters: number} | null;
     triggers: {text: string}[];
-    quality: {text: string}[];
+    quality: {kind?: string; text: string}[];
     context_notes?: string[];
     vision?: {status: string; shape?: string; summary?: string; image?: string};
     navr?: NavrData;

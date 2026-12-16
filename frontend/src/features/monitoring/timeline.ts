@@ -14,6 +14,7 @@ const MILLIMETERS_PER_METER = 1000;
 const MIN_PEER_OVERLAP_RATIO = 0.5;
 const RAINFALL_SERIES_NAME = '日降雨';
 const GAP_SERIES_NAME = '缺测';
+const UNAVAILABLE_SERIES_NAME = '观测空缺';
 const STEP_SERIES_NAME = '台阶';
 const DAY_MILLIS = 24 * 60 * 60 * 1000;
 const AXES = ['n', 'e', 'u'] as const;
@@ -344,7 +345,7 @@ interface TooltipItem {
 
 const formatTooltip = (params: TooltipItem | TooltipItem[]) => {
   const items = (Array.isArray(params) ? params : [params])
-    .filter((item) => item.seriesName !== GAP_SERIES_NAME && item.seriesName !== STEP_SERIES_NAME);
+    .filter((item) => item.seriesName !== GAP_SERIES_NAME && item.seriesName !== UNAVAILABLE_SERIES_NAME && item.seriesName !== STEP_SERIES_NAME);
   const lines = items.map((item) => {
     const value = Array.isArray(item.value) ? item.value[1] : item.value;
     if (item.seriesName === RAINFALL_SERIES_NAME && Array.isArray(item.value)) {
@@ -393,10 +394,11 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
   const axisColors: Record<Axis | 'h', string> = { n: colors.north, e: colors.east, u: colors.up, h: colors.primary };
   const steps = stepEventsOf(data, mode === 'components' ? AXES : ['h']);
   const hasSteps = steps.length > 0;
+  const gapName = data.quality?.coordinate_note ? UNAVAILABLE_SERIES_NAME : GAP_SERIES_NAME;
   const hasGaps = data.summary.gaps.length > 0;
 
   const gapSeries = {
-    ...displacementLine(GAP_SERIES_NAME, [], colors.gap, 0),
+    ...displacementLine(gapName, [], colors.gap, 0),
     markArea: gapBands(data.summary.gaps, colors),
   };
   const inspectionMarkers = (findings ?? []).flatMap((finding) => finding.time ? [{ name: finding.text, xAxis: toMillis(finding.time) }] : []);
@@ -461,7 +463,7 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
         ...(mode === 'components' ? lines : lines.slice(-1)).map((line) => line.name),
         ...(hasRainfall ? [RAINFALL_SERIES_NAME] : []),
         ...(hasSteps ? [{ name: STEP_SERIES_NAME, icon: 'triangle', itemStyle: { color: colors.mutedText } }] : []),
-        ...(hasGaps ? [{ name: GAP_SERIES_NAME, icon: 'rect', itemStyle: { color: colors.gap } }] : []),
+        ...(hasGaps ? [{ name: gapName, icon: 'rect', itemStyle: { color: colors.gap } }] : []),
       ],
     },
     xAxis: hasRainfall

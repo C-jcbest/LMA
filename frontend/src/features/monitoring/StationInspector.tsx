@@ -53,6 +53,7 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   const reference = referenceOf(data);
   const displacement = displacementOf(data);
   const basis = displacementBasis(data);
+  const coordinateNote = data.quality?.coordinate_note;
   const latestOf = (axis: 'n' | 'e' | 'u') => {
     for (let index = displacement.length - 1; index >= 0; index -= 1) {
       const value = displacement[index]![axis];
@@ -90,13 +91,16 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
         })}
         {data.summary.gaps.length > 0 && (
           <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">缺测</dt>
+            <dt className="text-sm text-muted-foreground">{coordinateNote ? '观测空缺' : '缺测'}</dt>
             <dd className="mt-0.5 text-xl font-medium tabular-nums text-status-attention">
               {data.summary.gaps.length}<span className="ms-1 text-sm font-normal text-muted-foreground">段</span>
             </dd>
           </div>
         )}
       </dl>
+      {typeof coordinateNote === 'string' && (
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{coordinateNote}</p>
+      )}
     </div>
   );
 };

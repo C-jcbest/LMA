@@ -1,3 +1,4 @@
+import { reportTime, type exportReport } from './report-content';
 import { ReviewFigures } from './ReviewFigures';
 import { useEffect, useMemo, useRef, type FC } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,7 +11,6 @@ import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
 import { mapContentOf } from './EvidenceCards';
 import {
-  type investigationReport,
   evidenceDescription,
   type InvestigationStep,
   type StationEvidence,
@@ -52,10 +52,6 @@ const UNKNOWN_COLOR = 'hsl(240 4% 66%)';
 const CHART_WIDTH = 680;
 const CHART_HEIGHT = 300;
 const CHART_HEIGHT_WITH_RAIN = 340;
-
-const formatTime = (value: Date) => new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-}).format(value);
 
 function lastObservation(data: GnssArtifactData): string | null {
   for (let index = data.points.length - 1; index >= 0; index -= 1) {
@@ -184,19 +180,20 @@ interface Figure {
 }
 
 type PrintProps = {
-  report: ReturnType<typeof investigationReport> & { question?: string };
+  report: ReturnType<typeof exportReport>;
   onDone: (error?: boolean) => void;
 };
 
 const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
   const reportRef = useRef<HTMLElement>(null);
   const answeredAt = useAuiState((state) => state.message.metadata.custom.answered_at);
-  const createdAt = typeof answeredAt === 'string' ? Date.parse(answeredAt) : NaN;
+  const createdAt = typeof answeredAt === 'string' ? reportTime(answeredAt) : '';
   const { cited, stations: conclusions, body, question } = report;
   const stations = report.evidenceStations;
   const conclusionsByStation = new Map(conclusions.map((item) => [item.station_uuid, item]));
   const showMap = stations.filter((station) => station.coordinates).length > 1;
   const figures = useMemo(() => {
+    if (report.summarized) return [];
     const charts = new Map<string, Figure>();
     for (const { number, step } of cited) {
       if (step.envelope?.kind !== 'gnss_series' || step.state !== 'complete') continue;
@@ -211,7 +208,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
       }
     }
     return [...charts.values()];
-  }, [cited]);
+  }, [cited, report.summarized]);
   const cutoffs = (['gnss_series', 'weather'] as const).map((kind) => cited.flatMap(({ step }) => {
     const cutoff = step.envelope?.kind === kind ? dataCutoffOf(step.envelope) : null;
     return cutoff ? [cutoff] : [];
@@ -230,15 +227,15 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
   }, [onDone]);
 
   return (
-    <article ref={reportRef} className="print-report-body">
+    <article ref={reportRef} className="print-report-body" data-summary={report.summarized || undefined}>
       <header className="print-report-header">
-        <h1>监测调查报告</h1>
+        <h1>{report.title}</h1>
         {question && <p className="print-question">{question}</p>}
         <dl>
           {cutoffs[0] && <><dt>位移数据截止</dt><dd>{cutoffs[0]}</dd></>}
           {cutoffs[1] && <><dt>天气历史截止</dt><dd>{cutoffs[1]}</dd></>}
-          {Number.isFinite(createdAt) && <><dt>回答生成</dt><dd>{formatTime(new Date(createdAt))}</dd></>}
-          <dt>导出</dt><dd>{formatTime(new Date())}</dd>
+          {createdAt && <><dt>回答生成</dt><dd>{createdAt}</dd></>}
+          <dt>导出</dt><dd>{reportTime(new Date().toISOString())}</dd>
         </dl>
         {conclusions.length > 0 && (
           <ul className="print-report-status">
@@ -277,7 +274,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
               <figcaption>
                 依据 [{numbers.join('][')}]　{data.station_name}　{data.begin_time.slice(0,16)} 至 {data.end_time.slice(0,16)}；
                 {displacementBasis(data) === 'fixed' ? '相对平台固定参考的累计位移' : displacementBasisLabel(data)}
-                {data.summary.gaps.length > 0 ? `；缺测 ${data.summary.gaps.length} 段` : ''}
+                {data.summary.gaps.length > 0 ? `；观测空缺 ${data.summary.gaps.length} 段` : ''}
                 {lastObservation(data) ? `；最后观测 ${lastObservation(data)}` : ''}。
               </figcaption>
             </figure>
@@ -290,7 +287,9 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
           <h2>依据说明</h2>
           <ol>
             {cited.map(({ number, step }) => (
-              <li key={step.toolCallId}><p>[{number}]　{evidenceDescription(step)}</p></li>
+              <li key={step.toolCallId}>
+                {report.summarized ? report.sources[number - 1] : '[' + number + ']　' + evidenceDescription(step)}
+              </li>
             ))}
           </ol>
         </section>

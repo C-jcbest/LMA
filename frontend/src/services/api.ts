@@ -306,8 +306,9 @@ export class LmaClient {
     return (await this.request(`/lab/inspections/${encodeURIComponent(id)}`)).json();
   }
 
-  async inspectionReport(id: string, signal: AbortSignal): Promise<import('@/types/envelope').InspectionReport> {
-    const response = await this.request('/lab/inspections/' + encodeURIComponent(id) + '/report', { signal });
+  async inspectionReport(id: string, withImages: boolean, signal: AbortSignal): Promise<import('@/types/envelope').InspectionReport> {
+    const path = '/lab/inspections/' + encodeURIComponent(id) + '/report';
+    const response = await this.request(withImages ? path : path + '?include_images=false', { signal });
     return response.json();
   }
 

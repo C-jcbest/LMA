@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type FC } from 'react';
-import { useAuiState } from '@assistant-ui/react';
+import { useAui, useAuiState } from '@assistant-ui/react';
 import { CheckIcon, ChevronRightIcon, CopyIcon, DownloadIcon, FileTextIcon, Loader2Icon } from 'lucide-react';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { MorphIcon } from '@/components/ui/motion-primitives';
@@ -13,6 +13,7 @@ import {
   investigationStatusLabel,
   STATUS_PRIORITY,
 } from './investigation';
+import { exportReport } from './report-content';
 import { PrintReport } from './PrintReport';
 import { useStationInspector } from './StationInspectorContext';
 import { StatusDot } from './status';
@@ -95,36 +96,37 @@ export const ConclusionsFallback: FC = () => {
 };
 
 export const AnswerActions: FC = () => {
-  const parts = useAuiState((state) => state.message.parts);
-  const threadTitle = useAuiState((state) =>
-    state.threads.threadItems.find((item) => item.id === state.threads.mainThreadId)?.title);
+  const aui = useAui();
   const { isCopied, copyToClipboard } = useCopyToClipboard();
-  const messages = useAuiState((state) => state.thread.messages);
-  const messageId = useAuiState((state) => state.message.id);
-  const report = useMemo(() => {
-    const index = messages.findIndex((item) => item.id === messageId);
+  const [report, setReport] = useState<ReturnType<typeof exportReport>>();
+  const [exportFailed, setExportFailed] = useState(false);
+
+  function collectAnswer() {
+    const { id, parts } = aui.message().getState();
+    const messages = aui.thread().getState().messages;
+    const index = messages.findIndex((item) => item.id === id);
     const previous = messages.slice(0, Math.max(0, index));
     const history = previous.filter((m) => m.role === 'assistant').map((m) => [...m.content]);
     const question = previous.reverse().find((m) => m.role === 'user')?.content
       .flatMap((item) => item.type === 'text' ? [item.text] : []).join(' ').trim();
-    return { ...investigationReport(parts, history), question };
-  }, [messages, messageId, parts]);
-  const { markdown } = report;
-  const [isPrinting, setIsPrinting] = useState(false);
-  const [exportFailed, setExportFailed] = useState(false);
+    return { answer: investigationReport(parts, history), question };
+  }
+
+  function buildReport() {
+    const { answer, question } = collectAnswer();
+    return exportReport(answer, question);
+  }
+
   const finishPrinting = useCallback((error = false) => {
-    setIsPrinting(false);
+    setReport(undefined);
     setExportFailed(error);
   }, []);
 
   const download = () => {
+    const threads = aui.threads().getState();
+    const threadTitle = threads.threadItems.find((item) => item.id === threads.mainThreadId)?.title;
     const filename = sanitizeFilename(threadTitle && threadTitle !== '新会话' ? threadTitle : '') || '调查回答';
-    const sections = ['# 监测调查报告', report.question, markdown];
-    if (report.stations.length && report.body) {
-      sections.push('## 登记结论', ...report.stations.map((station) =>
-        station.station_name + ' · ' + station.status + '（' + station.begin_time + ' 至 ' + station.end_time + '）\n\n' + station.reason));
-    }
-    const url = URL.createObjectURL(new Blob([sections.filter(Boolean).join('\n\n')], { type: 'text/markdown;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([buildReport().markdown], { type: 'text/markdown;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `${filename}.md`;
@@ -134,7 +136,7 @@ export const AnswerActions: FC = () => {
 
   return (
     <>
-      <TooltipIconButton tooltip={isCopied ? '已复制' : '复制'} onClick={() => copyToClipboard(markdown)}>
+      <TooltipIconButton tooltip={isCopied ? '已复制' : '复制'} onClick={() => copyToClipboard(collectAnswer().answer.markdown)}>
         <MorphIcon activeKey={isCopied ? 'copied' : 'copy'}>
           {isCopied ? <CheckIcon /> : <CopyIcon />}
         </MorphIcon>
@@ -143,17 +145,17 @@ export const AnswerActions: FC = () => {
         <DownloadIcon />
       </TooltipIconButton>
       <TooltipIconButton
-        tooltip={isPrinting ? '正在生成 PDF…' : '导出调查 PDF'}
-        disabled={isPrinting}
+        tooltip={report ? '正在生成 PDF…' : '导出调查 PDF'}
+        disabled={!!report}
         onClick={() => {
           setExportFailed(false);
-          setIsPrinting(true);
+          setReport(buildReport());
         }}
       >
-        {isPrinting ? <Loader2Icon className="animate-spin" /> : <FileTextIcon />}
+        {report ? <Loader2Icon className="animate-spin" /> : <FileTextIcon />}
       </TooltipIconButton>
       {exportFailed && <span role="alert" className="text-xs text-destructive">PDF 未能导出，请重试</span>}
-      {isPrinting && <PrintReport report={report} onDone={finishPrinting} />}
+      {report && <PrintReport report={report} onDone={finishPrinting} />}
     </>
   );
 };

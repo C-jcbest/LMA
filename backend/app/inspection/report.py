@@ -65,7 +65,7 @@ async def investigate_station(station, now, factory, storage):
     return {"navr": result, "context_notes": notes}
 
 
-def report_from_state(key, state):
+def report_from_state(key, state, *, include_images=True):
     rows = []
     summary = {}
     for item in state.get("ui", []):
@@ -74,7 +74,13 @@ def report_from_state(key, state):
             summary = props
             rows = []
         elif item["name"] == "station_row":
-            rows.append(props)
+            row = dict(props)
+            if not include_images:
+                if row.get("vision"):
+                    row["vision"] = {name: value for name, value in row["vision"].items() if name != "image"}
+                if row.get("navr"):
+                    row["navr"] = {**row["navr"], "images": []}
+            rows.append(row)
     if summary.get("status") != "done" or len(rows) != summary.get("total"):
         raise ToolFailure("尚未取得完整的巡检结果。")
     priority = {"建议调查": 0, "数据不足": 1, "暂无法分析": 1, "未见明显变化": 2}
