@@ -238,6 +238,12 @@
   margin-inline: auto;
   padding: clamp(20px, 4vh, 36px) clamp(16px, 3vw, 36px) 40px;
 }
+@container (width < 560px) {
+  .attention-row { column-gap: 10px; }
+  .attention-row .today-row-change { grid-area: 1 / 2; }
+  .attention-summary { display: contents; }
+  .attention-findings { grid-column: 1 / -1; margin-top: 0; }
+}
 @container (min-width: 560px) {
   .today-row {
     grid-template-columns: minmax(0, 1fr) 180px 104px;

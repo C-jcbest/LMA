@@ -1,6 +1,7 @@
 """将 checkpoint 投影为 assistant-ui 官方 LangGraph 消息；不建立第二份历史。"""
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from app.agent.artifacts import GapArtifact
 from app.agent.message_context import evidence_id, is_evidence
 from app.agent.tool_protocol import FEEDBACK_CATEGORY, is_tool_feedback
 
@@ -20,7 +21,13 @@ def project_message(message: BaseMessage) -> dict:
         result["content"] = "查询参数需调整，该调用未取得观测数据。"
         result["artifact"] = {"version": 1, "kind": "tool_feedback", "category": FEEDBACK_CATEGORY}
     if is_evidence(message) and isinstance(result.get("artifact"), dict):
-        result["artifact"]["evidence_id"] = evidence_id(message.tool_call_id)
+        artifact = result["artifact"]
+        artifact["evidence_id"] = evidence_id(message.tool_call_id)
+        # 实时结果和 checkpoint 投影共用缺测区间的公开字段名。
+        match artifact:
+            case {"kind": "gnss_series", "data": {"summary": {"gaps": list() as gaps}}}:
+                for index, gap in enumerate(gaps):
+                    gaps[index] = GapArtifact.model_validate(gap).model_dump(mode="json", by_alias=True)
     if isinstance(message, (AIMessage, AIMessageChunk)):
         result["content"] = [
             block for block in message.content_blocks

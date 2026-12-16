@@ -13,6 +13,7 @@ from app.agent.conclusions import record_conclusions
 from app.agent.message_context import evidence_id
 from app.agent.tool_protocol import is_tool_feedback
 from app.agent.tool_protocol import tool_result
+from app.server.messages import project_message
 from runtime_fixtures import ScriptedModel
 
 STATION = "11111111-1111-1111-1111-111111111111"
@@ -30,6 +31,19 @@ def series(station=STATION, name="测试点", begin="2026-10-01 00:00:00", end="
         "points": points, "summary": {"n": {"count": len(points)}, "e": {"count": len(points)}, "u": {"count": len(points)}, "gaps": []},
         "reference": {"coordinates_m": {"n": 100.0, "e": 200.0, "u": None}}, "comparisons": comparisons or {},
     }
+
+
+class EvidenceWindowTests(unittest.TestCase):
+    def test_gap_keeps_public_time_bounds_from_tool_to_thread(self):
+        data = series()
+        gap = {"from": data["begin_time"], "to": data["end_time"], "missing_hours": None}
+        data["summary"]["gaps"] = [gap]
+        _, artifact = tool_result({"ok": True}, kind="gnss_series", display=data)
+        self.assertEqual(artifact["data"]["summary"]["gaps"][0]["from"], gap["from"])
+        message = ToolMessage(content="日序列", tool_call_id="daily", artifact=artifact)
+        projected = project_message(message)["artifact"]["data"]["summary"]["gaps"][0]
+        self.assertEqual((projected["from"], projected["to"]), (gap["from"], gap["to"]))
+        self.assertNotIn("from_", projected)
 
 
 @tool(response_format="content_and_artifact")

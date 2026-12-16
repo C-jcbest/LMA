@@ -14,8 +14,9 @@ function pageBreaks(report: HTMLElement, pageHeight: number): number[] {
   for (const block of report.querySelectorAll('[data-keep-together], header, figure, li, .aui-md p, tr, .aui-md pre')) {
     const group = block.parentElement?.closest('[data-keep-together], header, figure');
     if (group && groups.has(group)) continue;
-    addBreak(block.getBoundingClientRect().bottom);
-    if (!block.matches('.aui-md p, .aui-md li')) continue;
+    const rect = block.getBoundingClientRect();
+    addBreak(rect.bottom);
+    if (rect.height <= pageHeight / 4 || !block.matches('.aui-md p, .aui-md li')) continue;
     const range = document.createRange();
     range.selectNodeContents(block);
     for (const line of range.getClientRects()) {

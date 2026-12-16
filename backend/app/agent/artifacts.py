@@ -71,7 +71,7 @@ class AxisSummaryArtifact(ArtifactModel):
 class GapArtifact(ArtifactModel):
     from_: str = Field(alias="from")
     to: str
-    missing_hours: float | None
+    missing_hours: float | None = None
     missing_count: int | None = None
     boundary: str | None = None
     first_missing_time: str | None = None
@@ -475,5 +475,5 @@ _ARTIFACT_ENVELOPE_ADAPTER = TypeAdapter(ToolArtifactEnvelope)
 def validate_artifact_envelope(envelope: dict) -> dict:
     """执行最终 envelope 校验，返回可安全发送给客户端的 JSON 数据。"""
     return _ARTIFACT_ENVELOPE_ADAPTER.validate_python(envelope).model_dump(
-        mode="json", exclude_none=True
+        mode="json", by_alias=True, exclude_none=True
     )

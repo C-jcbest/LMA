@@ -61,10 +61,10 @@ export const FindingChips: FC<{
   const [expanded, setExpanded] = useState(false);
   const triggers = triggersOf(findings);
   const visible = expanded ? triggers : triggers.slice(0, limit);
-  const hidden = expanded ? [] : triggers.slice(limit);
+  const hidden = triggers.slice(limit);
   const quality = qualityLabelsOf(findings);
   const visibleQuality = expanded ? quality : quality.slice(0, qualityLimit);
-  const hiddenQuality = expanded ? [] : quality.slice(qualityLimit);
+  const hiddenQuality = quality.slice(qualityLimit);
   if (triggers.length === 0 && quality.length === 0) {
     return null;
   }
@@ -75,9 +75,9 @@ export const FindingChips: FC<{
         const amount = showAmount ? findingAmount(finding) : null;
         return (
           <span role="listitem" key={index} title={finding.text}
-            className="inline-flex min-h-6 items-center gap-1.5 rounded-full bg-status-attention/12 px-2.5 text-xs font-medium text-foreground">
+            className="inline-flex min-h-6 flex-wrap items-center gap-x-1.5 rounded-xl bg-status-attention/12 px-2.5 text-xs font-medium text-foreground">
             {findingLabel(finding)}
-            {amount && <span className="font-normal tabular-nums text-muted-foreground">{amount}</span>}
+            {amount && <span className="font-normal whitespace-nowrap tabular-nums text-muted-foreground">{amount}</span>}
           </span>
         );
       })}
@@ -88,26 +88,14 @@ export const FindingChips: FC<{
         </span>
       ))}
       {hasHidden && (
-        <span
-          role="button"
-          tabIndex={0}
-          aria-expanded={false}
-          title={[...hidden.map((finding) => finding.text), ...hiddenQuality.map((item) => `${item.label}：${item.detail}`)].join('\n')}
-          onClick={(event) => {
-            event.stopPropagation();
-            setExpanded(true);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              event.stopPropagation();
-              setExpanded(true);
-            }
-          }}
-          className="inline-flex min-h-6 items-center rounded-full px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className="relative z-10 inline-flex min-h-7 items-center rounded-full px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          另 {hidden.length + hiddenQuality.length} 条
-        </span>
+          {expanded ? '收起线索' : '另 ' + (hidden.length + hiddenQuality.length) + ' 条'}
+        </button>
       )}
     </span>
   );

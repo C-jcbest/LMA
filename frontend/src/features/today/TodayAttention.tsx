@@ -67,23 +67,27 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
       animate={{ opacity: 1, y: 0 }}
       transition={{ ...EASE_OUT, delay: Math.min(index, 6) * 0.025 }}
     >
-      <button
-        type="button"
-        aria-label={`查看 ${station.station_name}`}
-        onClick={() => openStation(station.station_uuid)}
+      <div
         className={cn(
-          'today-row w-full rounded-lg text-start transition hover:bg-muted/60 active:scale-99 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+          'today-row attention-row relative w-full rounded-lg text-start transition-colors hover:bg-muted/60',
           highlightChange && isScreeningChanged && 'row-changed',
         )}
       >
-        <span className="min-w-0">
+        <span className="attention-summary min-w-0">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <StatusDot status={station.screening} />
-            <span className="min-w-0 max-w-full text-base font-semibold wrap-anywhere">{station.station_name}</span>
+            <button
+              type="button"
+              aria-label={'查看 ' + station.station_name}
+              onClick={() => openStation(station.station_uuid)}
+              className="min-w-0 max-w-full text-start text-base font-semibold wrap-anywhere after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            >
+              {station.station_name}
+            </button>
             <span className="text-muted-foreground min-w-0 truncate text-xs">{station.group_name}</span>
             {isNew && <span className="text-status-attention shrink-0 text-xs font-medium">新出现</span>}
           </span>
-          <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ps-4.5">
+          <span className="attention-findings mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ps-4.5">
             <FindingChips findings={station.findings} limit={1} qualityLimit={1} showAmount />
             {station.rechecked_at && (
               <time dateTime={station.rechecked_at} className="text-xs text-muted-foreground">
@@ -111,7 +115,7 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             <span className="ms-1 text-xs font-normal text-muted-foreground">mm</span>
           </span>
         )}
-      </button>
+      </div>
     </motion.li>
   );
 };

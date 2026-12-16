@@ -101,7 +101,8 @@ const isArtifactData = (kind: ToolArtifactKind, value: unknown) => {
           (point) => isRecord(point) && typeof point.time === 'string',
         ) &&
         isRecord(value.summary) &&
-        Array.isArray(value.summary.gaps)
+        Array.isArray(value.summary.gaps) &&
+        value.summary.gaps.every((gap) => isRecord(gap) && typeof gap.from === 'string' && typeof gap.to === 'string')
       );
     case 'weather':
       return (
