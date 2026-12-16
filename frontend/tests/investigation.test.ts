@@ -121,6 +121,17 @@ it('复制与导出的正文引用保留测点、完整窗口和来源，不输�
   expect(markdown.match(/## 依据/g)).toHaveLength(1);
 });
 
+it('仅写编号的引用与链接共享一份依据，无法定位的编号不生成附图', () => {
+  const parts = [
+    toolPart('get_displacement', { artifact: { ...gnssEnvelope('测点 A'), evidence_id: 'E0d0512' } }),
+    { type: 'text', text: '参考[E0d0512]，复核[2](#evidence-E0d0512)，缺少[Eeeeeee]。' } as PartState,
+  ];
+  const markdown = answerToMarkdown(parts);
+  expect(markdown).toContain('参考[1]，复核[1]，缺少（原始依据未随本次结果提供）');
+  expect(markdown).toContain('## 依据');
+  expect(markdown).not.toContain('E0d0512');
+});
+
 it('非法位置不进入测点地图，已有有效位置不会被后续错误记录覆盖', () => {
   const envelope = gnssEnvelope('测点 A');
   const parts = [

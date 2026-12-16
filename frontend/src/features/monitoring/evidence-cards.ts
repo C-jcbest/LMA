@@ -7,7 +7,10 @@ const ECHOED_EVIDENCE_MARKER = /<lma_evidence\b[^>]*\/?>/g;
 
 // 同段出现两处 3~6 mm 一类的范围时，GFM 会把两个半角波浪号之间的内容渲染成删除线。
 export function observationMarkdown(markdown: string) {
-  return markdown.replace(ECHOED_EVIDENCE_MARKER, '').replace(/(\d)~(?=[+−-]?\d)/g, '$1～');
+  return markdown
+    .replace(ECHOED_EVIDENCE_MARKER, '')
+    .replace(/(\d)~(?=[+−-]?\d)/g, '$1～')
+    .replace(/\[(E[a-f0-9]{6})\](?!\()/g, '[$1](#evidence-$1)');
 }
 const FENCE_PATTERN = /^\s*(```|~~~)/;
 
@@ -33,7 +36,7 @@ export const cardReferenceFromHref = (href: string | undefined): CardReference |
 
 export function citedEvidenceIds(markdown: string): string[] {
   const ids: string[] = [];
-  for (const match of markdown.matchAll(CITATION_PATTERN)) {
+  for (const match of observationMarkdown(markdown).matchAll(CITATION_PATTERN)) {
     if (!ids.includes(match[1]!)) {
       ids.push(match[1]!);
     }
