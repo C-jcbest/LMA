@@ -184,6 +184,11 @@
   margin-inline: auto;
   padding: clamp(24px, 6vh, 56px) clamp(16px, 4vw, 24px) 32px;
 }
+@media (max-width: 767px) {
+  .page-column {
+    padding-top: 16px;
+  }
+}
 .today {
   container-type: inline-size;
   padding-top: clamp(8px, 2vh, 24px);

@@ -20,6 +20,7 @@ export const RecordsPage: FC = () => {
   const threadItems = useAuiState((s) => s.threads.threadItems);
   const threadIds = useAuiState((s) => s.threads.threadIds);
   const verdicts = useSessionVerdicts();
+  const hasMore = useAuiState((state) => state.threads.hasMore);
 
   const filterOptions = useMemo<SegmentedOption[]>(() => {
     const counts = new Map<SessionStatusFilter, number>();
@@ -37,18 +38,18 @@ export const RecordsPage: FC = () => {
       }
     }
     return BASE_FILTER_OPTIONS
-      .filter((option) => option.value === 'all' || option.value === statusFilter || (counts.get(option.value) ?? 0) > 0)
+      .filter((option) => hasMore || option.value === 'all' || option.value === statusFilter || (counts.get(option.value) ?? 0) > 0)
       .map((option) => ({
         value: option.value,
         label: option.label,
-        count: threadItems.length > 0 ? counts.get(option.value) : undefined,
+        count: !hasMore && threadItems.length > 0 ? counts.get(option.value) : undefined,
       }));
-  }, [threadIds, threadItems, verdicts, statusFilter]);
+  }, [threadIds, threadItems, verdicts, statusFilter, hasMore]);
 
   return (
     <section aria-label="调查记录" className="page-column flex h-full flex-col">
       <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">调查记录</h1>
+        <h1 className="hidden text-2xl font-semibold tracking-tight md:block">调查记录</h1>
         <div className="max-w-full overflow-x-auto">
           <Segmented
             label="结论状态筛选"

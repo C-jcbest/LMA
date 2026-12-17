@@ -27,6 +27,7 @@ import { RainEvents } from '@/features/monitoring/RainEvents';
 import type { ChartRange, ChartSelection } from '@/features/monitoring/TimelineChart';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from 'cn';
+import { ApiRequestError } from '@/services/api';
 import type { InspectionStation, ScreeningFinding, StationRecord, StationWindow, TimelineDays } from '@/services/api';
 import type { GnssArtifactData, RainEvent } from '@/types/envelope';
 
@@ -356,10 +357,17 @@ const StationAsk: FC<{ stationName: string; inspection: InspectionStation | unde
   );
 };
 
+function retryStationRequest(failures: number, error: Error) {
+  if (error instanceof ApiRequestError && [400, 401, 403, 404, 422].includes(error.status)) {
+    return false;
+  }
+  return failures === 0;
+}
+
 export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningChange: (running: boolean) => void }> = ({ stationUuid, active, onRunningChange }) => {
   const client = useLmaClient();
   const globalAui = useAui();
-  const { returnFromStation, resultAnchor: recordAnchor, showStationResult: setRecordAnchor } = useNavigation();
+  const { goStations, returnFromStation, resultAnchor: recordAnchor, showStationResult: setRecordAnchor } = useNavigation();
   const { latest, reload: reloadInspection } = useInspection();
   const isSideBySide = useMediaQuery('(min-width: 1100px)');
   const queryClient = useQueryClient();
@@ -376,6 +384,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const timelineQuery = useQuery({
     queryKey: ['station-timeline', stationUuid, timeWindow],
     queryFn: ({ signal }) => client.getStationTimeline(stationUuid, timeWindow, signal),
+    retry: retryStationRequest,
     placeholderData: keepPreviousData,
   });
   const timeline = timelineQuery.data ?? null;
@@ -384,7 +393,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     queryFn: ({ signal }) => client.getStationRainfall(stationUuid, timeWindow, signal),
     placeholderData: keepPreviousData,
     staleTime: 30 * 60 * 1000,
-    retry: 1,
+    retry: retryStationRequest,
   });
   const rainfall = rainfallQuery.data;
   const dailyRainfall = useMemo<DailyRainfall[]>(
@@ -393,6 +402,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   );
   const isSwitchingWindow = timelineQuery.isPlaceholderData;
   const hasError = timelineQuery.isError;
+  const missingStation = timelineQuery.error instanceof ApiRequestError && timelineQuery.error.status === 404;
   const [panel, setPanel] = useState<Panel>(() => new URL(window.location.href).searchParams.has('stationThread') ? 'chat' : 'data');
   const [chatMode, setChatMode] = useState<'split' | 'closed' | 'expanded'>('split');
   const chatRef = useRef<HTMLDivElement>(null);
@@ -527,7 +537,13 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               {!isSwitchingWindow && lastObservation && <span>最后观测 {formatChartTime(chartMillis(lastObservation))}</span>}
             </div>
           )}
-          {hasError && (
+          {missingStation && (
+            <div role="alert" className="space-y-3">
+              <p>找不到这个测点，请从测点列表重新选择。</p>
+              <Button type="button" variant="outline" onClick={goStations}>查看测点列表</Button>
+            </div>
+          )}
+          {hasError && !missingStation && (
             <p role="alert" className="text-muted-foreground text-sm">
               监测数据尚未载入。
               <Button type="button" variant="link" className="ms-1 h-auto p-0 align-baseline text-sm text-foreground underline" onClick={() => void timelineQuery.refetch()}>重试</Button>

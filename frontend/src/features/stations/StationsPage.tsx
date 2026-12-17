@@ -222,7 +222,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
     <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
       <section aria-label="测点" className="page-column">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2.5">
+          <div className="hidden items-baseline gap-2.5 md:flex">
             <h1 className="text-2xl font-semibold tracking-tight">测点</h1>
             {hasStations && (
               <span className="text-sm text-muted-foreground tabular-nums">

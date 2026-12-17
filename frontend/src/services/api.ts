@@ -157,6 +157,12 @@ export interface AuthSession {
   authenticated: boolean;
 }
 
+export class ApiRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export class LmaClient {
   constructor(private readonly apiUrl: string) {}
 
@@ -170,7 +176,7 @@ export class LmaClient {
     }
     if (!response.ok) {
       const error = await response.json().catch(() => null);
-      throw new Error(typeof error?.detail === 'string' ? error.detail : `服务请求失败（HTTP ${response.status}）。`);
+      throw new ApiRequestError(response.status, typeof error?.detail === 'string' ? error.detail : `服务请求失败（HTTP ${response.status}）。`);
     }
     return response;
   }

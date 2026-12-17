@@ -843,3 +843,26 @@ test('调查进行中切换观测窗口，后续工具和回答完成都不覆�
   await expect(page.getByRole('button', { name: '导出调查 PDF' }).last()).toBeVisible();
   await expect(long).toHaveAttribute('aria-checked', 'true');
 });
+
+test('失效测点链接不重复请求，可以直接回到测点列表', async ({ page }) => {
+  await mockApi(page);
+  const responses: string[] = [];
+  // 开发模式挂载时被取消的请求没有收到响应，不能算作收到 404 后的重试。
+  page.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (response.status() === 404 && path.startsWith('/api/stations/missing/')) {
+      responses.push(path.split('/').at(-1)!);
+    }
+  });
+  for (const resource of ['timeline', 'rainfall']) {
+    await page.route('**/api/stations/missing/' + resource + '*', (route) => {
+      return route.fulfill({ status: 404, json: { detail: '测点不存在。' } });
+    });
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?station=missing');
+  await expect(page.getByRole('alert').filter({ hasText: '找不到这个测点' })).toBeVisible();
+  await expect.poll(() => responses.toSorted()).toEqual(['rainfall', 'timeline']);
+  await page.getByRole('button', { name: '查看测点列表' }).click();
+  await expect(page).toHaveURL(/page=stations/);
+});
