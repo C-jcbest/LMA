@@ -22,6 +22,7 @@ import {
   dailyRainfallWithin,
   displacementBasis,
   displacementBasisLabel,
+  observationKey,
   type ChartColors,
 } from './timeline';
 
@@ -198,8 +199,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
     for (const { number, step } of cited) {
       if (step.envelope?.kind !== 'gnss_series' || step.state !== 'complete') continue;
       // 同一序列可能分别用于单站调查和同组比较。附图只画本站，保留全部来源编号。
-      const { comparisons, ...series } = step.envelope.data;
-      const key = JSON.stringify(series);
+      const key = observationKey(step.envelope.data);
       const existing = charts.get(key);
       if (existing) {
         existing.numbers.push(number);

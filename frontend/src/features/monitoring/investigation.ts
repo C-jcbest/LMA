@@ -1,3 +1,4 @@
+import { chartClock, chartMillis } from './chart-time';
 import type { PartState, ToolCallMessagePartStatus } from '@assistant-ui/react';
 import type {
   ConclusionsArtifactData,
@@ -405,15 +406,17 @@ const orderedConclusions = (conclusions: ConclusionsArtifactData) =>
 const hasRetainedEvidence = (step: InvestigationStep | undefined) =>
   Boolean(step?.envelope && (step.state === 'complete' || step.state === 'failed'));
 
+function evidenceTime(time: string) {
+  const millis = chartMillis(time);
+  return Number.isFinite(millis) ? chartClock(millis) : time;
+}
+
 export function evidenceDescription(step: InvestigationStep | undefined): string {
   const envelope = step?.envelope;
   if (!envelope || !hasRetainedEvidence(step)) {
     return '原始依据未随本次结果提供';
   }
   const details: string[] = [];
-  if (envelope.observedAt) {
-    details.push(`依据获取时间：${envelope.observedAt}`);
-  }
   if (envelope.error) {
     details.push(`查询未完成：${envelope.error.message}`);
   }
@@ -454,7 +457,7 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
       }
       break;
     case 'site_environment':
-      details.push(envelope.data.center_station.station_name, `场地快照：${envelope.data.observed_at}`);
+      details.push(envelope.data.center_station.station_name, `场地快照：${evidenceTime(envelope.data.observed_at)}`);
       break;
     case 'computation':
       details.push(`计算：${envelope.data.description}`);
@@ -464,13 +467,17 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
       details.push(step?.detail ?? step?.label ?? '已保存的查询结果');
   }
   for (const source of envelope.sources ?? []) {
-    const description = [source.name, source.provider, source.observed_at].filter(Boolean).join(' · ');
+    const observed = source.observed_at ? evidenceTime(source.observed_at) : null;
+    const description = [...new Set([source.name, source.provider, observed])].filter(Boolean).join(' · ');
     if (description) {
       details.push(description);
     }
     if (source.url && /^https?:\/\//.test(source.url)) {
       details.push(source.url);
     }
+  }
+  if (envelope.observedAt) {
+    details.push('获取于 ' + evidenceTime(envelope.observedAt));
   }
   details.push(...(envelope.limitations ?? []));
   return [...new Set(details)].join('；');

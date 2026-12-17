@@ -24,6 +24,7 @@ import {
   referenceOf,
   formatChartTime,
   peerSeriesFor,
+  observationKey,
   seriesDuration,
   seriesLabel,
   type TimelineMode,
@@ -176,11 +177,7 @@ const uniqueSeriesOptions = (seriesList: readonly GnssArtifactData[]) => {
   // 同站对比可能复用本站的整条序列，比较对象仍保留在各自的依据中。
   const groups = new Map<string, number[]>();
   seriesList.forEach((item, index) => {
-    const { station_uuid, begin_time, end_time, sampling, reference, points, quality } = item;
-    // 相同观测可在不同时刻重查。保留影响解读的质量和缺测差异。
-    const displayQuality = { ...quality };
-    delete displayQuality.evaluated_until;
-    const key = JSON.stringify([station_uuid, begin_time, end_time, sampling, reference, points, item.summary, displayQuality]);
+    const key = observationKey(item);
     const group = groups.get(key);
     if (group) {
       group.push(index);

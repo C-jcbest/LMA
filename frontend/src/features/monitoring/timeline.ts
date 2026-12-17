@@ -83,6 +83,14 @@ export function toDisplacement(
 
 export const displacementOf = (data: GnssArtifactData) => toDisplacement(data.points, referenceOf(data));
 
+// 同站观测可能既用于本次分析，也用于同组对比。查询时刻与比较对象不改变本站曲线。
+export function observationKey(data: GnssArtifactData) {
+  const { station_uuid, begin_time, end_time, sampling, reference, points, summary, downsampled } = data;
+  const quality = { ...data.quality };
+  delete quality.evaluated_until;
+  return JSON.stringify([station_uuid, begin_time, end_time, sampling, reference, points, summary, downsampled, quality]);
+}
+
 export function horizontalChange(data: GnssArtifactData) {
   const valid = data.points.filter((point) => (
     toFiniteGnssNumber(point.n) !== null && toFiniteGnssNumber(point.e) !== null

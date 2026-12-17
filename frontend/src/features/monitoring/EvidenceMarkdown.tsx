@@ -5,6 +5,7 @@ import { cn } from 'cn';
 import { cardReferenceFromHref, citedEvidenceIds, evidenceNumbers, insertEvidenceCards, type CardReference } from './evidence-cards';
 import { EvidenceCard, hasEvidenceCard } from './EvidenceCards';
 import { buildSteps, collectStations, findCitedTool, splitAnswerParts, type InvestigationStep } from './investigation';
+import { observationKey } from './timeline';
 import { useStationInspector } from './StationInspectorContext';
 
 const EvidenceContext = createContext<{ steps: InvestigationStep[]; numbers: Map<string, number> }>({ steps: [], numbers: new Map() });
@@ -109,14 +110,21 @@ export const EvidenceMarkdown: FC = () => {
   const earlierTexts = visibleTexts
     .filter((item) => (partIndex >= 0 ? item.index < partIndex : item.text !== text))
     .map((item) => item.text);
-  const cards = steps.filter(hasEvidenceCard);
-  const hasChart = cards.some((step) => step.envelope?.kind === 'gnss_series' && context.numbers.has(step.evidenceId!));
-  const cardKey = cards.filter((step) => {
-    const kind = step.envelope?.kind;
-    if (!hasChart) return true;
-    // 计算与场地仍可从原文的引用直接进入，避免同一段落连续插入多份明细。
-    return kind !== 'computation' && kind !== 'site_environment';
-  }).map((step) => step.evidenceId).join();
+  const cardKey = useMemo(() => {
+    const cards = steps.filter((step) => hasEvidenceCard(step) && context.numbers.has(step.evidenceId!))
+      .sort((a, b) => context.numbers.get(a.evidenceId!)! - context.numbers.get(b.evidenceId!)!);
+    const hasChart = cards.some((step) => step.envelope?.kind === 'gnss_series');
+    const seen = new Set<string>();
+    return cards.filter(({ envelope }) => {
+      if (envelope?.kind === 'gnss_series') {
+        const key = observationKey(envelope.data);
+        if (seen.has(key)) return false;
+        seen.add(key);
+      }
+      // 计算与场地仍可从原文的引用直接进入。
+      return !hasChart || (envelope?.kind !== 'computation' && envelope?.kind !== 'site_environment');
+    }).map((step) => step.evidenceId).join();
+  }, [steps, context.numbers]);
   const alreadyShownKey = earlierTexts.flatMap(citedEvidenceIds).join();
   const isFirstAnswerPart = partIndex >= 0 ? partIndex === firstAnswerTextIndex : earlierTexts.length === 0;
   const includeStationMap = !isRunning && isFirstAnswerPart && stations.filter((item) => item.coordinates).length > 1;
