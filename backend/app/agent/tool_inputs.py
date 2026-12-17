@@ -85,7 +85,7 @@ class DisplacementInput(StationInput):
     # 在校验时解析为起始时间，不把相对天数继续传给只处理绝对窗口的查询函数。
     sample_days: int | None = Field(
         default=None, ge=1, le=MAX_WINDOW_DAYS["daily"], exclude=True,
-        description="daily 近 N 天直接传 N，系统按截止时刻和采样时刻计算起点。与 begin_time 二选一。",
+        description="近 N 天直接传 N，hourly 为向前 N×24 小时，daily 按 N 个采样日。与 begin_time 二选一。",
     )
     sampling: Literal["hourly", "daily"] = Field(
         default="hourly",
@@ -100,7 +100,7 @@ class DisplacementInput(StationInput):
     split_time: str | None = Field(default=None, description="可选：把窗口分成前后两段比较速率；前段不含分界，后段含分界")
     compare_stations: list[str] = Field(
         default_factory=list, max_length=8,
-        description="可选：要对比的其他移动站名称或 UUID（通常是同组测点，也可以是其他分组的参照点）；只用所有站共同有效的观测时刻计算对比",
+        description="可选：用户指定对比或需核实共同影响时，给出参照移动站名称或 UUID。按各站共同有效时刻对比",
     )
     include_points: bool | None = Field(
         default=None,
@@ -117,26 +117,33 @@ class DisplacementInput(StationInput):
     def valid_split(cls, value):
         return None if value is None else _business_time(value)
 
+    def _daily_start(self, end: datetime) -> datetime:
+        # 截止时刻尚未到当天首个采样时刻时，从前一采样日算起。缺测不会延长窗口。
+        first_sample = self.sample_times[0] if self.sample_times else "15:00"
+        last_day = end.date()
+        if end.strftime("%H:%M") < first_sample:
+            last_day -= timedelta(days=1)
+        first_day = last_day - timedelta(days=self.sample_days - 1)
+        start = datetime.combine(first_day, datetime.min.time())
+        if start == end:
+            # 零点单次采样也要求查询区间非空。
+            start -= timedelta(seconds=1)
+        return start
+
     @model_validator(mode="after")
     def resolve_window(self):
         _business_time(self.end_time)
         if (self.begin_time is None) == (self.sample_days is None):
             raise ValueError("begin_time 与 sample_days 必须且只能指定一项")
         if self.sample_days is not None:
-            if self.sampling != "daily":
-                raise ValueError("sample_days 只用于 daily 采样")
+            if self.sample_days > MAX_WINDOW_DAYS[self.sampling]:
+                raise ValueError(f"{self.sampling} 单次查询最多 {MAX_WINDOW_DAYS[self.sampling]} 天")
             end = datetime.strptime(self.end_time, TIME_FORMAT)
-            # 截止时刻尚未到当天首个采样时刻时，从前一采样日算起。缺测不会延长窗口。
-            first_sample = self.sample_times[0] if self.sample_times else "15:00"
-            last_day = end.date()
             try:
-                if end.strftime("%H:%M") < first_sample:
-                    last_day -= timedelta(days=1)
-                first_day = last_day - timedelta(days=self.sample_days - 1)
-                start = datetime.combine(first_day, datetime.min.time())
-                # 单日查询恰好截止于零点时，仍需为零点观测保留非空查询区间。
-                if start == end:
-                    start -= timedelta(seconds=1)
+                if self.sampling == "hourly":
+                    start = end - timedelta(days=self.sample_days)
+                else:
+                    start = self._daily_start(end)
             except OverflowError:
                 raise ValueError("采样窗口超出日期范围") from None
             self.begin_time = start.strftime(TIME_FORMAT)

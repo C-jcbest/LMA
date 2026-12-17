@@ -124,7 +124,7 @@ def check_deterministic_results(messages, *, scenario_id=None):
             'scope': '检查答复、数值特征与合成组截止时刻覆盖，结论措辞与推断需人工审阅'}
 
 
-async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=None, destination=None):
+async def run_scenarios(model, database_uri, *, scenario_ids=None, destination=None):
     if not database_uri.endswith("/lma_test"):
         raise ValueError("评测只允许独立lma_test数据库")
     scenarios = json.loads(Path(__file__).with_name("investigation_scenarios.json").read_text(encoding="utf-8-sig"))
@@ -153,13 +153,13 @@ async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=N
             try:
                 async with monitoring_scope(session_id, client_factory=lambda: fixture):
                     agent = create_lma_agent(
-                        model, quick_model=quick_model, agent_tools=_EVALUATION_TOOLS,
+                        model, agent_tools=_EVALUATION_TOOLS,
                         checkpointer=saver, storage=storage,
                     )
                     observed_calls = set()
                     async with asyncio.timeout(360):
                         async for values in agent.astream(
-                            {"messages": [HumanMessage(content=scenario["question"])], "quick_mode": quick_model is not None},
+                            {"messages": [HumanMessage(content=scenario["question"])]},
                             {"configurable": {"thread_id": session_id}}, stream_mode="values", durability='sync',
                         ):
                             final = values
@@ -173,7 +173,7 @@ async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=N
             finally:
                 try:
                     results.append({
-                        **scenario, "data_source": "合成监测平台", "quick_mode": quick_model is not None,
+                        **scenario, "data_source": "合成监测平台",
                         'version': version, 'elapsed_seconds': round(time.monotonic() - started, 2), 'execution_error': error,
                         "messages": [message.model_dump(mode="json") for message in final.get("messages", [])],
                         "requests": fixture.requests,
@@ -193,7 +193,6 @@ async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=N
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--scenario', action='append', help='仅运行指定场景，可重复；默认运行全部')
-    parser.add_argument('--quick', action='store_true', help='按线上快速模式评测，保留默认模型的继续分析能力')
     parser.add_argument('--output', type=Path, help='保存本次结果的独立路径，避免覆盖已有评测证据')
     args = parser.parse_args()
     if os.environ.get("LMA_RUN_MODEL_EVAL") != "1":
@@ -203,7 +202,7 @@ async def main():
         raise SystemExit("评测只允许独立LMA_TEST_DATABASE_URI，数据库名必须为lma_test")
     destination = args.output or Path("evaluations/results") / f"model-evaluation-{time.time_ns()}.json"
     await run_scenarios(
-        _get_llm(), database_uri, quick_model=_get_llm(thinking=False) if args.quick else None,
+        _get_llm(), database_uri,
         scenario_ids=args.scenario, destination=destination,
     )
     print(f"结果已保存到{destination.resolve()}，尚待业务评审")

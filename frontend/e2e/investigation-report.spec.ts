@@ -257,14 +257,7 @@ test('窄屏切换调查保留数据滚动、图表选区与追问草稿', async
   await expect(askTargets.getByRole('listitem')).toHaveText([/^测试点 A · 11月\d+日/]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  const quickMode = page.getByRole('button', { name: '快速模式' });
-  await expect(quickMode).toHaveAttribute('aria-pressed', 'false');
-  await quickMode.click();
-  await expect(quickMode).toHaveAttribute('aria-pressed', 'true');
-  await expect(composer).toHaveValue('也看一下东向');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-
-  let runBody: { quick_mode: boolean; messages: { content: unknown }[]; ask_targets: { station_uuid: string; start: string; end: string }[] } | undefined;
+  let runBody: { messages: { content: unknown }[]; ask_targets: { station_uuid: string; start: string; end: string }[] } | undefined;
   await page.route('**/api/sessions', (route) => route.fulfill({ json: { ...session, id: 'station-ask-session' } }));
   await page.route('**/api/sessions/station-ask-session', (route) => route.fulfill({ json: { ...session, id: 'station-ask-session' } }));
   await page.route('**/api/title', (route) => route.fulfill({ json: { title: '追问' } }));
@@ -274,7 +267,6 @@ test('窄屏切换调查保留数据滚动、图表选区与追问草稿', async
   });
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await expect.poll(() => runBody?.ask_targets.length).toBe(1);
-  expect(runBody!.quick_mode).toBe(true);
   expect(runBody!.ask_targets[0]!.station_uuid).toBe(support.station_uuid);
   expect(Date.parse(runBody!.ask_targets[0]!.start)).toBeLessThan(Date.parse(runBody!.ask_targets[0]!.end));
   expect(JSON.stringify(runBody!.messages)).not.toContain('测试点 A');
@@ -825,6 +817,9 @@ test('调查进行中切换观测窗口，后续工具和回答完成都不覆�
       if (!url.endsWith('/runs/active')) return fetch(input, init);
       const stream = new ReadableStream({
         start(controller) {
+          window.addEventListener('test-retry', () => {
+            controller.enqueue(new TextEncoder().encode('event: custom\ndata: {"type":"model_retry"}\n\n'));
+          });
           window.addEventListener('test-message', (event) => {
             const data = (event as CustomEvent).detail;
             if (!data) {
@@ -844,8 +839,12 @@ test('调查进行中切换观测窗口，后续工具和回答完成都不覆�
   const emit = (detail: unknown) => page.evaluate((value) => {
     window.dispatchEvent(new CustomEvent('test-message', { detail: value }));
   }, detail);
+  await expect(page.getByText('正在分析问题…')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-retry')));
+  await expect(page.getByText('正在重新连接…')).toBeVisible();
   await emit(history[1]);
   await emit(history[3]);
+  await expect(page.getByText('正在重新连接…')).toHaveCount(0);
   await page.getByRole('button', { name: /测试点 A.*11-01 至 11-03/ }).first().click();
   await emit(history[2]);
   const long = inspector(page).getByRole('radio', { name: /08-01 至 11-03/ });

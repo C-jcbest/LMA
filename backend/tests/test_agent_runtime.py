@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agent import graph, summarization, message_context
+from app.agent.retry import ModelStream
 from app.beidou.client import BeidouApiError
 from runtime_fixtures import ScriptedModel, call
 
@@ -32,46 +33,6 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         patcher = patch.object(graph, "_get_summary_model", return_value=ScriptedModel(script=[]))
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    async def test_quick_turn_keeps_tools_and_history_without_changing_next_model(self):
-        @tool
-        def station() -> str:
-            """读取测点事实。"""
-            return "测点有 3 条有效观测"
-
-        normal = ScriptedModel(script=[AIMessage(content="开始调查"), AIMessage(content="有效观测有 3 条")])
-        quick = ScriptedModel(script=[call(), AIMessage(content="已取得 3 条观测")])
-        agent = graph.create_lma_agent(
-            normal, quick_model=quick, agent_tools=[station], checkpointer=InMemorySaver(),
-        )
-        config = {"configurable": {"thread_id": "switch"}}
-        for question, enabled in [("开始", False), ("查数", True), ("再解释一下", False)]:
-            result = await agent.ainvoke(
-                {"messages": [HumanMessage(content=question)], "quick_mode": enabled}, config,
-            )
-        self.assertEqual(result["messages"][-1].text, "有效观测有 3 条")
-        self.assertIn("开始调查", [message.text for message in quick.inputs[0]])
-        self.assertIn("测点有 3 条有效观测", quick.inputs[-1][-1].text)
-        self.assertIn("已取得 3 条观测", [message.text for message in normal.inputs[-1]])
-
-    async def test_long_quick_turn_keeps_tool_pairs_when_default_model_continues(self):
-        @tool
-        def station() -> str:
-            """读取测点事实。"""
-            return "有效观测"
-
-        quick = ScriptedModel(script=[call("a"), call("b"), call("c")])
-        normal = ScriptedModel(script=[call("d"), AIMessage(content="四次查询均有观测")])
-        agent = graph.create_lma_agent(normal, quick_model=quick, agent_tools=[station])
-        result = await agent.ainvoke({"messages": [HumanMessage(content="调查多站")], "quick_mode": True})
-        self.assertEqual(result["messages"][-1].text, "四次查询均有观测")
-        self.assertEqual(sum(isinstance(item, HumanMessage) for item in result["messages"]), 1)
-        for index, messages in enumerate(normal.inputs):
-            users = [i for i, item in enumerate(messages) if isinstance(item, HumanMessage)]
-            self.assertEqual(len(users), 2)
-            self.assertEqual(messages[users[-1] - 1].tool_call_id, "c")
-            expected = ["a", "b", "c", "d"][:3 + index]
-            self.assertEqual([item.tool_call_id for item in messages if isinstance(item, ToolMessage)], expected)
 
     async def test_malformed_tool_arguments_are_corrected_without_executing_or_losing_evidence(self):
         invocations = []
@@ -231,6 +192,26 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("private", result["messages"][2].content)
             else:
                 self.assertFalse(any(m.type == "tool" for m in result["messages"]))
+
+    async def test_model_idle_timeout_restarts_only_the_pending_model_turn(self):
+        class StalledOnce(ScriptedModel):
+            attempts: int = 0
+
+            async def _agenerate(self, messages, **kwargs):
+                self.attempts += 1
+                if self.attempts == 1:
+                    await asyncio.Event().wait()
+                return self._generate(messages)
+
+        model = StalledOnce(script=[AIMessage(content="已恢复并完成")])
+        agent = graph.create_lma_agent(model, agent_tools=[], retry_delay=0)
+        stream = ModelStream(idle_seconds=0.2)
+        notices = []
+        async with asyncio.timeout(3):
+            with stream.bind(lambda: notices.append("retry")):
+                result = await agent.ainvoke({"messages": [HumanMessage(content="分析近期变化")]})
+        self.assertEqual(notices, ["retry"])
+        self.assertEqual([item.text for item in result["messages"]], ["分析近期变化", "已恢复并完成"])
 
     async def test_model_retry_and_failure_preserve_user_checkpoint(self):
         model = ScriptedModel(script=[TimeoutError(), AIMessage(content="完成")])

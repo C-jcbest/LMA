@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FC } from 'react';
+import { useContext, useEffect, useMemo, useState, type FC } from 'react';
+import { ModelRetryContext } from '@/app/providers/AssistantProvider';
 import { ActionBarPrimitive, useAuiState, type AssistantState } from '@assistant-ui/react';
 import { AlertCircleIcon, CheckIcon, ChevronRightIcon, Loader2Icon, MinusIcon, RefreshCwIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -231,6 +232,7 @@ export const InvestigationProcess: FC = () => {
   const messageId = useAuiState((state) => state.message.id);
   const parts = useAuiState((state) => state.message.parts);
   const isRunning = useAuiState(isMessageRunning);
+  const reconnecting = useContext(ModelRetryContext);
   const { selection, openStation, closeInspector } = useStationInspector();
   const [isExpanded, setIsExpanded] = useState(false);
   const [showFailures, setShowFailures] = useState(true);
@@ -266,7 +268,7 @@ export const InvestigationProcess: FC = () => {
         <CollapsibleTrigger className="group/process flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-start text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <StepIcon state={headlineState} />
           <span className={cn('min-w-0 truncate', isRunning && 'text-shimmer')} role={isRunning ? 'status' : undefined}>
-            {headlineOf(steps, stations.length, isRunning)}
+            {isRunning && reconnecting ? '正在重新连接…' : headlineOf(steps, stations.length, isRunning)}
           </span>
           {isRunning && <RunElapsed messageId={messageId} />}
           <ChevronRightIcon className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/process:rotate-90" aria-hidden />
@@ -356,12 +358,13 @@ export const InvestigationProcess: FC = () => {
 };
 
 export const InvestigationIndicator: FC = () => {
+  const reconnecting = useContext(ModelRetryContext);
   const messageId = useAuiState((state) => state.message.id);
   const hasToolCall = useAuiState((state) => state.message.parts.some((part) => part.type === 'tool-call'));
   if (hasToolCall) return null;
   return (
     <span className="flex items-center gap-2 text-sm">
-      <span role="status" className="text-shimmer">正在分析问题…</span>
+      <span role="status" className="text-shimmer">{reconnecting ? '正在重新连接…' : '正在分析问题…'}</span>
       <RunElapsed messageId={messageId} />
     </span>
   );

@@ -26,7 +26,6 @@ import {
   groupPartByType,
   MessagePrimitive,
   ThreadPrimitive,
-  useAui,
   useAuiState,
 } from "@assistant-ui/react";
 import { answerToMarkdown } from "@/features/monitoring/investigation";
@@ -41,7 +40,6 @@ import {
   PencilIcon,
   RefreshCwIcon,
   SquareIcon,
-  ZapIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 
@@ -286,37 +284,8 @@ const Composer: FC<{ autoFocus: boolean; placeholder: string }> = ({ autoFocus, 
         enterKeyHint="send"
         aria-label="输入监测问题"
       />
-      <QuickMode />
       <ComposerAction isLoading={isLoading} />
     </ComposerPrimitive.Root>
-  );
-};
-
-const QuickMode: FC = () => {
-  const aui = useAui();
-  const enabled = useAuiState((state) => state.composer.runConfig.custom?.quickMode === true);
-  const running = useAuiState((state) => state.thread.isRunning);
-
-  return (
-    <TooltipIconButton
-      type="button"
-      side="top"
-      aria-label="快速模式"
-      aria-pressed={enabled}
-      disabled={running}
-      tooltip={enabled ? "关闭快速模式，恢复默认思考" : "快速模式，适合查数和简短追问"}
-      className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground h-8 w-auto shrink-0 gap-1 rounded-full px-2"
-      onClick={() => {
-        const config = aui.composer().getState().runConfig;
-        aui.composer().setRunConfig({
-          ...config,
-          custom: { ...config.custom, quickMode: !enabled },
-        });
-      }}
-    >
-      <ZapIcon className={enabled ? "size-4 fill-current" : "size-4"} />
-      {enabled && <span className="text-xs">快速</span>}
-    </TooltipIconButton>
   );
 };
 

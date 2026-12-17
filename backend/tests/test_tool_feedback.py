@@ -34,13 +34,15 @@ def query(identifier, args):
 
 
 class DisplacementInputTests(unittest.TestCase):
-    def test_relative_window_requires_daily_sampling_and_one_source_of_dates(self):
+    def test_relative_window_uses_elapsed_hours_or_sampling_dates(self):
         args = dict(VALID_WINDOW, sampling="daily", sample_days=7)
         with self.assertRaisesRegex(ValidationError, "二选一|只能指定一项"):
             DisplacementInput.model_validate(args)
         del args["begin_time"]
-        with self.assertRaisesRegex(ValidationError, "daily"):
-            DisplacementInput.model_validate({**args, "sampling": "hourly"})
+        hourly = DisplacementInput.model_validate({**args, "sampling": "hourly", "end_time": "2024-03-05 14:59:00"})
+        self.assertEqual(hourly.begin_time, "2024-02-27 14:59:00")
+        with self.assertRaisesRegex(ValidationError, "366"):
+            DisplacementInput.model_validate({**args, "sampling": "hourly", "sample_days": 367})
         window = DisplacementInput.model_validate({
             **args, "sample_days": 7, "end_time": "2024-03-05 14:59:00", "sample_times": ["15:00"],
         })

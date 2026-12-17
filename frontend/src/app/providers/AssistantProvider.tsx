@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLangGraphRuntime, useLangGraphSend } from '@assistant-ui/react-langgraph';
-import { type ComposerState, AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
+import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
 import type { LmaClient } from '@/services/api';
 import { askTargetsOfRunConfig, toAskTargetRecords } from '@/features/monitoring/ask-targets';
 import { createSessionListAdapter } from '@/lib/session-list-adapter';
@@ -17,6 +17,7 @@ type RecoveryError = 'history' | 'run' | null;
 const JOIN_RUN_KEY = 'lmaJoinActiveRun';
 const isJoinRun = (runConfig: unknown) =>
   typeof runConfig === 'object' && runConfig !== null && (runConfig as Record<string, unknown>)[JOIN_RUN_KEY] === true;
+export const ModelRetryContext = createContext(false);
 const RequestedSessionContext = createContext<string | undefined>(undefined);
 const RecoveryContext = createContext<{ error: RecoveryError; runtime: ReturnType<typeof useLangGraphRuntime> } | null>(null);
 const StationDraftsContext = createContext<Map<string, string> | null>(null);
@@ -102,6 +103,7 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
   const inheritedDrafts = useContext(StationDraftsContext);
   const ownDrafts = useRef(new Map<string, string>());
   const [error, setError] = useState<RecoveryError>(null);
+  const [retryingSession, setRetryingSession] = useState<string>();
   const pendingJoins = useRef(new Set<string>());
   useEffect(() => {
     const onPopState = () => {
@@ -149,6 +151,7 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
     unstable_allowCancellation: true,
     async *stream(messages, config) {
       setError(null);
+      setRetryingSession(undefined);
       let hasAssistantOutput = false;
       try {
         const { externalId } = await config.initialize();
@@ -158,11 +161,20 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
           : client.streamRun(externalId, messages, {
             checkpointId: config.checkpointId,
             focusStation: scope?.stationName ?? focusStationRef.current ?? undefined,
-            quickMode: (config.runConfig as ComposerState['runConfig'] | undefined)?.custom?.quickMode === true,
             askTargets: toAskTargetRecords(askTargetsOfRunConfig(config.runConfig)),
             signal: config.abortSignal,
           });
+        let reconnecting = false;
         for await (const event of events) {
+          if (event.event === 'custom' && event.data?.type === 'model_retry') {
+            reconnecting = true;
+            setRetryingSession(externalId);
+            continue;
+          }
+          if (reconnecting) {
+            reconnecting = false;
+            setRetryingSession((current) => current === externalId ? undefined : current);
+          }
           if (event.event.startsWith('messages') && Array.isArray(event.data)) {
             hasAssistantOutput ||= event.data.some((message) => message?.type === 'ai' || message?.type === 'AIMessageChunk');
           }
@@ -213,7 +225,9 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
             <StationDraftsContext.Provider value={inheritedDrafts ?? ownDrafts.current}>
               {scope && <StationDraft stationUuid={scope.stationUuid} />}
               <ActiveRunRejoin pendingJoins={pendingJoins.current} />
-              <FocusStationContext.Provider value={setFocusStation}>{children}</FocusStationContext.Provider>
+              <ModelRetryContext.Provider value={!!threadId && retryingSession === threadId}>
+                <FocusStationContext.Provider value={setFocusStation}>{children}</FocusStationContext.Provider>
+              </ModelRetryContext.Provider>
             </StationDraftsContext.Provider>
           </RequestedSessionContext.Provider>
         </LmaClientContext.Provider>

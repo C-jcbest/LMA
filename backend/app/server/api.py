@@ -24,6 +24,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from sse_starlette import EventSourceResponse
 
 from app.agent.mcp_tools import discover_sensors
+from app.agent.retry import ModelStream
 from app.agent.tool_protocol import ToolFailure
 from app.inspection.report import inspection_tool, report_from_state
 from app.agent.graph import _get_llm, create_lma_agent
@@ -110,7 +111,6 @@ class AskTarget(ApiInput):
 
 
 class RunInput(ApiInput):
-    quick_mode: bool = False
     messages: list[Annotated[UserInput | ToolCancellation, Field(discriminator="type")]] = Field(
         default_factory=list, max_length=65,
     )
@@ -170,6 +170,7 @@ class ActiveRun:
     events_since_values: list[dict] = field(default_factory=list)
     project: Callable[[dict], dict] = project_state
 
+    model_stream: ModelStream = field(default_factory=ModelStream)
     _started: float = field(default_factory=monotonic)
     _first_text_ms: int | None = None
     _first_tool_ms: int | None = None
@@ -180,6 +181,9 @@ class ActiveRun:
     _flush_handle: asyncio.TimerHandle | None = None
     _stream_key: tuple | None = None
 
+    def notify_model_retry(self) -> None:
+        self.publish(sse_event("custom", {"type": "model_retry"}))
+
     def publish_message(self, message: BaseMessage, metadata: dict) -> None:
         self._received += 1
         node = metadata.get("langgraph_node")
@@ -189,6 +193,8 @@ class ActiveRun:
             self._send_message(message, node)
             return
 
+        # 推理片段也说明连接仍在工作，但不应暴露给浏览器。
+        self.model_stream.received(visible=bool(message.text or message.tool_call_chunks))
         # 仅忽略没有公开增量的推理片段。工具参数、收尾和计量信息仍须到达客户端。
         terminal = message.usage_metadata or message.response_metadata.get("finish_reason") or message.chunk_position
         if not message.content and not message.tool_call_chunks and not terminal:
@@ -276,9 +282,9 @@ class ActiveRun:
         self.subscribers.clear()
         stream_logger.info(
             "run_timing run_id=%s mode=%s status=%s total_ms=%d first_text_ms=%s first_tool_result_ms=%s "
-            "tool_errors=%d messages_received=%d messages_sent=%d",
+            "tool_errors=%d messages_received=%d messages_sent=%d model_retries=%d",
             self.id, mode, status, self._elapsed_ms(), self._first_text_ms, self._first_tool_ms,
-            self._tool_errors, self._received, self._sent,
+            self._tool_errors, self._received, self._sent, self.model_stream.retries,
         )
 
 
@@ -434,7 +440,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             else:
                 sensors = await discover_sensors(settings.mcp_external_servers)
                 app.state.agent = create_lma_agent(
-                    _get_llm(), quick_model=_get_llm(thinking=False) if settings.llm_thinking else None,
+                    _get_llm(),
                     checkpointer=checkpointer, storage=storage,
                     extra_tools=[inspection_tool(inspect_from_chat), *sensors],
                 )
@@ -454,6 +460,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 runs = [*active_runs.values(), *active_lab_runs.values()]
                 for run in runs:
                     run.stop_requested = True
+                    run.model_stream.stop()
                     if run.cancel_scope is not None:
                         run.cancel_scope.cancel()
                 if runs:
@@ -703,6 +710,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         run = active_runs.get(str(session_id))
         if run is not None:
             run.stop_requested = True
+            run.model_stream.stop()
             if run.cancel_scope is not None:
                 run.cancel_scope.cancel()
             try:
@@ -722,7 +730,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
 
     async def execute_run(
-        control: ActiveRun, key: str, messages: list, config: dict, branch: dict | None, *, quick_mode: bool,
+        control: ActiveRun, key: str, messages: list, config: dict, branch: dict | None,
     ):
         """一轮调查的完整生命周期；只有图完整结束才记录成功。"""
         status = "cancelled"
@@ -734,11 +742,11 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             ) as trace:
                 try:
                     async with monitoring_scope(key, platform_client_factory):
-                        with anyio.CancelScope() as cancel_scope:
+                        with anyio.CancelScope() as cancel_scope, control.model_stream.bind(control.notify_model_retry):
                             control.cancel_scope = cancel_scope
                             if control.stop_requested:
                                 return
-                            graph_input = {"messages": messages, "quick_mode": quick_mode} if messages else None
+                            graph_input = {"messages": messages} if messages else None
                             async for mode, data in app.state.agent.astream(
                                 graph_input, trace.config, stream_mode=["messages", "values"], durability="sync",
                             ):
@@ -769,7 +777,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         finally:
             active_runs.pop(key, None)
             control.finished.set()
-            control.close(status=status, mode="quick" if quick_mode else "default")
+            control.close(status=status, mode="investigation")
 
     @app.post("/sessions/{session_id}/runs")
     async def stream_run(session_id: UUID, body: RunInput):
@@ -809,10 +817,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 }
             await app.state.storage.start_run(key, control.id)
             queue = control.subscribe(catch_up=False)
-            quick_mode = body.quick_mode if messages else snapshot.values.get("quick_mode", False)
-            control.task = asyncio.create_task(
-                execute_run(control, key, messages, config, branch, quick_mode=quick_mode)
-            )
+            control.task = asyncio.create_task(execute_run(control, key, messages, config, branch))
         except BaseException:
             active_runs.pop(key, None)
             raise

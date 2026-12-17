@@ -53,3 +53,5 @@ azimuthDifference  # 地图只保留观测窗口水平变化方向
 pageBreaks  # 报告交给排版引擎按内容分页
 html2canvas-pro  # 移除报告逐页截图
 jspdf  # 调查和巡检使用原生文本与矢量图排版
+quick_mode  # 统一使用服务端的模型设置
+quickMode  # 移除输入框模式切换

@@ -4,6 +4,7 @@ import unittest
 
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
+from app.agent.retry import ModelStream, StreamingModelRetryMiddleware, is_transient_error
 from app.server.api import ActiveRun
 
 
@@ -42,9 +43,9 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         run.publish_message(AIMessageChunk(id="call", content="", usage_metadata=usage), {})
         run.publish_message(ToolMessage(content="ok", tool_call_id="n"), {})
         with self.assertLogs("uvicorn.lma.stream", level="INFO") as captured:
-            run.close(status="success", mode="quick")
+            run.close(status="success", mode="investigation")
         log = captured.output[0]
-        self.assertIn("mode=quick status=success", log)
+        self.assertIn("mode=investigation status=success", log)
         self.assertIn("first_text_ms=None", log)
         self.assertRegex(log, r"first_tool_result_ms=\d+")
         self.assertNotIn("compute", log)
@@ -72,3 +73,59 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
             [json.loads(event["data"])[0]["content"][0]["text"] for event in events[:-2]],
             list("北向东向"),
         )
+
+    async def test_idle_model_retries_before_any_public_output(self):
+        run = ActiveRun(id="idle", model_stream=ModelStream(idle_seconds=0.05))
+        queue = run.subscribe(catch_up=False)
+        queue.get_nowait()
+        middleware = StreamingModelRetryMiddleware(max_retries=1, initial_delay=0, retry_on=is_transient_error)
+        calls = 0
+
+        async def answer(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                run.publish_message(AIMessageChunk(content="", additional_kwargs={"reasoning_content": "private"}), {})
+                await asyncio.Event().wait()
+            return "已恢复"
+
+        with run.model_stream.bind(run.notify_model_retry):
+            result = await asyncio.wait_for(middleware.awrap_model_call(None, answer), timeout=1)
+        self.assertEqual(result, "已恢复")
+        self.assertEqual(json.loads(queue.get_nowait()["data"]), {"type": "model_retry"})
+        self.assertTrue(queue.empty())
+
+    async def test_interrupted_visible_output_is_not_replayed(self):
+        run = ActiveRun(id="visible")
+        calls = 0
+
+        async def answer(request):
+            nonlocal calls
+            calls += 1
+            run.publish_message(AIMessageChunk(id="a", content="北向"), {})
+            raise ConnectionError()
+
+        middleware = StreamingModelRetryMiddleware(max_retries=1, initial_delay=0, retry_on=is_transient_error)
+        with run.model_stream.bind(run.notify_model_retry), self.assertRaises(RuntimeError):
+            await middleware.awrap_model_call(None, answer)
+        self.assertEqual(calls, 1)
+
+    async def test_stop_interrupts_wait_even_if_provider_translates_cancel_to_connection_error(self):
+        run = ActiveRun(id="cancel")
+        started = asyncio.Event()
+
+        async def answer(request):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise ConnectionError() from None
+
+        middleware = StreamingModelRetryMiddleware(max_retries=1, initial_delay=0, retry_on=is_transient_error)
+        with run.model_stream.bind(run.notify_model_retry):
+            task = asyncio.create_task(middleware.awrap_model_call(None, answer))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            run.model_stream.stop()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        self.assertEqual(run.model_stream.retries, 0)

@@ -42,6 +42,7 @@ _EVENT_FIELDS_FOR_MODEL = (
 async def find_stations(group_name: str | None = None, station_name: str | None = None, station_status: str | None = None):
     """查询有权访问的监测点分组与测点：名称、分组、类型（基准站/移动站）、状态、WGS84 坐标。
 
+    查台账、分组或消除歧义时使用。已知测点名称可直接查询位移，无需先查台账。
     条件都不传时返回全部分组和测点。名称匹配忽略大小写、空格、连字符等分隔符和编号前导零。
     分组请求得到整个分组的测点集合；基准站与中继站没有形变序列。
     """
@@ -88,8 +89,8 @@ async def get_displacement(
     """查询移动站任意时间窗的 GNSS 位移，并直接给出数值特征。
 
     这些特征由本系统根据平台观测计算，不是监测平台给出的判定。位移单位 mm，速率 mm/day，缺失值为 null 或省略，不是 0。
-    可选前后分段比较速率（split_time）、与其他移动站按共同有效时刻对比（compare_stations，通常是同组测点，
-    也可以是其他分组的参照点）。
+    可直接按测点名并行查不同时间窗。可选分段比较速率（split_time）或按共同有效时刻对比其他移动站（compare_stations）。
+    单站趋势使用本站特征。需要区分共同干扰与局部变化时再选取参照。
 
     结果字段：
     - reference_m：获取时平台登记的固定参考坐标（m），平台不提供变更历史；为 null 的方向累计偏移未知。

@@ -13,13 +13,12 @@ from langchain.agents import AgentState as BaseAgentState, create_agent
 from langchain.agents.middleware import (
     hook_config,
     AgentMiddleware,
-    ModelRetryMiddleware,
     ToolRetryMiddleware,
     ToolErrorMiddleware,
     ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
 )
-from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 
 from app.beidou.client import BeidouApiError
 from app.agent.tool_protocol import ToolFailure, ToolInputError, raise_tool_validation_error
@@ -32,7 +31,7 @@ from app.agent.summarization import create_summarization_middleware, _get_summar
 from app.agent.prompting import SYSTEM_PROMPT
 from app.agent.compute import compute
 from app.agent.conclusions import CONCLUSIONS_TOOL_NAME, record_conclusions
-from app.agent.retry import is_transient_error
+from app.agent.retry import StreamingModelRetryMiddleware, is_transient_error
 from app.agent.models import create_chat_model, model_max_input_tokens
 from app.agent.session_tools import station_history_tool
 from app.agent.intervals import review_deformation_intervals
@@ -65,7 +64,6 @@ def _on_tool_error(exc: Exception, request) -> str | None:
 
 
 class AgentState(BaseAgentState):
-    quick_mode: bool
     context_usage: dict
     correction_pending: bool
 
@@ -89,7 +87,7 @@ _FINAL_MODEL_CALL_NOTICE = (
 
 
 @lru_cache
-def _get_llm(*, thinking: bool | None = None):
+def _get_llm():
     settings = get_settings()
     protocol = "responses" if settings.llm_provider == "openai" else "chat_completions"
     return create_chat_model(
@@ -97,7 +95,7 @@ def _get_llm(*, thinking: bool | None = None):
         model=settings.llm_model,
         api_key=settings.llm_api_key,
         base_url=settings.llm_base_url,
-        thinking=settings.llm_thinking if thinking is None else thinking,
+        thinking=settings.llm_thinking,
         protocol=protocol,
         tool_loop=True,
         temperature=0,
@@ -105,28 +103,10 @@ def _get_llm(*, thinking: bool | None = None):
     )
 
 
-_QUICK_MODEL_CALLS = 3
-
-
-def _continue_with_reasoning(messages: list) -> None:
-    """思考模型不能接续缺少推理历史的工具轮。仅在请求中，给完整工具结果之后加上轮次边界。"""
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if isinstance(message, HumanMessage):
-            return
-        if isinstance(message, AIMessage) and message.additional_kwargs.get("lma_quick"):
-            boundary = index + 1
-            while boundary < len(messages) and isinstance(messages[boundary], ToolMessage):
-                boundary += 1
-            messages.insert(boundary, HumanMessage(content="继续完成刚才的问题，沿用已取得的证据，已有结果无需重复查询。"))
-            return
-
-
 class LmaMiddleware(AgentMiddleware):
     state_schema = AgentState
 
-    def __init__(self, model, *, model_run_limit: int, quick_model=None):
-        self.quick_model = quick_model
+    def __init__(self, model, *, model_run_limit: int):
         self.model_run_limit = model_run_limit
         self.max_input_tokens = model_max_input_tokens(model)
         self.model_name = (
@@ -164,14 +144,7 @@ class LmaMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         completed_model_calls = request.state.get("run_model_call_count", 0)
-        # 一般查数在发现测点、读取数据后即可作答，继续调查时让默认模型沿用已有证据。
         projected = model_messages(request.messages)
-        quick_mode = request.state.get("quick_mode") and self.quick_model is not None
-        use_quick_model = quick_mode and completed_model_calls < _QUICK_MODEL_CALLS
-        if use_quick_model:
-            request = request.override(model=self.quick_model)
-        elif quick_mode:
-            _continue_with_reasoning(projected)
         if request.state.get("correction_pending"):
             projected.append(HumanMessage(content="请更正越权判断，只报告可核查的观测和数据限制，不发预警或指令。"))
         request = request.override(messages=projected)
@@ -189,8 +162,6 @@ class LmaMiddleware(AgentMiddleware):
                     **message.additional_kwargs,
                     "created_at": business_now().isoformat(timespec="seconds"),
                 }
-                if use_quick_model:
-                    metadata["lma_quick"] = True
                 if completed_model_calls >= self.model_run_limit - 1:
                     metadata['lma_budget_exhausted'] = True
                 message = message.model_copy(update={"id": message.id or str(uuid4()), "additional_kwargs": metadata})
@@ -241,7 +212,7 @@ def _validate_context_budget(max_input_tokens: int | None) -> None:
 
 
 def create_lma_agent(
-    model, *, quick_model=None, agent_tools=None, extra_tools=(), checkpointer=None,
+    model, *, agent_tools=None, extra_tools=(), checkpointer=None,
     retry_delay=None, summary_model=None, storage=None,
 ):
     """生产与回归测试共用同一个官方 Agent 工厂；有存储时写入测点调查记录并启用以往结论查询。"""
@@ -265,7 +236,7 @@ def create_lma_agent(
         system_prompt=SYSTEM_PROMPT,
         state_schema=AgentState, checkpointer=checkpointer,
         middleware=[
-            LmaMiddleware(model, model_run_limit=settings.agent_model_run_limit, quick_model=quick_model),
+            LmaMiddleware(model, model_run_limit=settings.agent_model_run_limit),
             *([StationRecordsMiddleware(storage)] if storage is not None else []),
             ToolFeedbackMiddleware(),
             create_summarization_middleware(
@@ -274,7 +245,7 @@ def create_lma_agent(
             SkillRoutingMiddleware(),
             ModelCallLimitMiddleware(run_limit=settings.agent_model_run_limit, exit_behavior="error"),
             QueryCallLimitMiddleware(run_limit=settings.agent_tool_run_limit, exit_behavior="continue"),
-            ModelRetryMiddleware(**retry_options),
+            StreamingModelRetryMiddleware(**retry_options),
             ToolErrorMiddleware(on_error=_on_tool_error),
             ToolRetryMiddleware(**retry_options),
         ],
