@@ -1,4 +1,6 @@
-import type { FC } from 'react';
+import { createContext, useContext, type FC } from 'react';
+import { ChartNoAxesCombinedIcon } from 'lucide-react';
+import { chartClock, chartDay, chartMillis } from '../chart-time';
 import type { ComputationArtifactData } from '@/types/envelope';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -40,32 +42,137 @@ const formatCell = (value: unknown) => {
   return typeof value === 'string' ? value : JSON.stringify(value);
 };
 
-const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; caption?: string }> = ({ columns, rows, total, caption }) => (
-  <div className="space-y-1.5">
-    {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
-    <div className="max-h-96 overflow-auto rounded-md border">
-      <Table containerClassName="overflow-visible">
-        <TableHeader className="sticky top-0 z-10 bg-muted">
-          <TableRow>{columns.map((column, index) => <TableHead key={index} scope="col">{formatLabel(column)}</TableHead>)}</TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row, index) => (
-            <TableRow key={index}>
-              {row.map((cell, cellIndex) => (
-                <TableCell key={cellIndex} className={cellIndex === 0 ? 'whitespace-nowrap text-muted-foreground' : 'whitespace-nowrap tabular-nums'}>
-                  {cellIndex === 0 && typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)}
-                </TableCell>
+export type PeriodAction = (start: number, end: number) => (() => void) | undefined;
+const PeriodContext = createContext<PeriodAction | undefined>(undefined);
+
+// 只压缩能完整表达的结构化列。额外字段或不确定的单位交给通用表格。
+function observationPeriods(columns: string[], rows: unknown[][]) {
+  const splitDates = columns.slice(0, 4).join() === '时段,天数,起,止';
+  if (!splitDates && columns.slice(0, 2).join() !== '周窗口,天数') {
+    return null;
+  }
+  const offset = splitDates ? 4 : 2;
+  const metrics = columns.slice(offset);
+  const axes = { N: '北向', E: '东向', U: '垂直', H: '水平' };
+  const headers: string[] = [];
+  let change = false;
+  let rate = false;
+  for (const metric of metrics) {
+    const match = /^([NEUH])(变化\(mm\)|速率\(mm\/day\))$/.exec(metric);
+    if (!match) return null;
+    const isRate = match[2] === '速率(mm/day)';
+    const axis = axes[match[1] as keyof typeof axes];
+    change ||= !isRate;
+    rate ||= isRate;
+    headers.push(axis + (isRate ? '速率' : ''));
+  }
+  if (!headers.length || !rows.length) return null;
+  const periods = [];
+  for (const row of rows) {
+    if (row.length !== columns.length || typeof row[0] !== 'string' || typeof row[1] !== 'number') return null;
+    const dates = splitDates ? row.slice(2, 4) : row[0].split('~');
+    if (dates.length !== 2 || !dates.every((day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))) return null;
+    const from = String(dates[0]);
+    const to = String(dates[1]);
+    const start = chartMillis(from);
+    const last = chartMillis(to);
+    if (!Number.isFinite(start) || !Number.isFinite(last) || last < start) return null;
+    if (!chartClock(start).startsWith(from) || !chartClock(last).startsWith(to)) return null;
+    const sameYear = from.slice(0, 4) === to.slice(0, 4);
+    const datesLabel = sameYear ? from.slice(5) + ' – ' + to.slice(5) : from + ' – ' + to;
+    const days = row[1] + ' 天';
+    // 起止列是计算使用的日期，时段名里的括号可能是另一种区间边界。
+    const title = splitDates ? row[0].replace(/[（(]\d{2}-\d{2}~\d{2}-\d{2}[）)]$/, '') : days;
+    periods.push({ start, end: chartDay(last).end, datesLabel, title, days, values: row.slice(offset) });
+  }
+  const units = [];
+  if (change) units.push('变化量 mm');
+  if (rate) units.push('速率 mm/天');
+  return { metrics: headers.map((label) => change ? label : label.replace('速率', '')), units, periods };
+}
+
+function PeriodTable({ data, caption }: { data: NonNullable<ReturnType<typeof observationPeriods>>; caption?: string }) {
+  const actionFor = useContext(PeriodContext);
+  const first = chartClock(data.periods[0]!.start).slice(0, 4);
+  const singleYear = data.periods.every(({ start, end }) => chartClock(start).startsWith(first) && chartClock(end - 1).startsWith(first));
+  return (
+    <div className="@container space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-medium">{caption ? formatLabel(caption) : '分期对比'}</span>
+        <span className="text-xs text-muted-foreground">{data.units.join(' · ')}</span>
+      </div>
+      <div className="max-h-96 overflow-auto">
+        <Table className="text-xs @[26rem]:text-sm [&_th]:px-1 [&_td]:px-1">
+          <TableHeader className="sticky top-0 bg-background">
+            <TableRow>
+              <TableHead scope="col">{singleYear ? first + ' 年' : '时段'}</TableHead>
+              {data.metrics.map((label, index) => (
+                <TableHead scope="col" className="text-right" key={index}>{label}</TableHead>
               ))}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      {total !== undefined && Number.isFinite(total) && total > rows.length && (
-        <p className="px-3 py-1.5 text-xs text-muted-foreground">共 {total} 行，仅显示前 {rows.length} 行</p>
-      )}
+          </TableHeader>
+          <TableBody>
+            {data.periods.map(({ start, end, title, days, datesLabel, values }, index) => {
+              const open = actionFor?.(start, end);
+              const label = singleYear ? datesLabel : chartClock(start).slice(0, 10) + ' – ' + chartClock(end - 1).slice(0, 10);
+              const content = (
+                <>
+                  <span className="flex items-center gap-1">{title}{open && <ChartNoAxesCombinedIcon className="size-3.5" aria-hidden />}</span>
+                  <span className="block text-xs text-muted-foreground">{label}</span>
+                </>
+              );
+              return (
+                <TableRow key={index}>
+                  <TableCell className="whitespace-nowrap" title={days}>
+                    {open ? (
+                      <button type="button" className="text-left hover:underline" onClick={open} aria-label={'查看曲线 ' + label + ' ' + days}>
+                        {content}
+                      </button>
+                    ) : content}
+                  </TableCell>
+                  {values.map((value, cell) => <TableCell key={cell} className="text-right">{formatCell(value)}</TableCell>)}
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </div>
-  </div>
-);
+  );
+}
+
+const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; caption?: string }> = ({ columns, rows, total, caption }) => {
+  const periods = observationPeriods(columns, rows);
+  if (periods && !(total && total > rows.length)) {
+    return <PeriodTable data={periods} caption={caption} />;
+  }
+  return (
+    <div className="space-y-1.5">
+      {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
+      <div className="max-h-96 overflow-auto rounded-md border">
+        <Table containerClassName="overflow-visible" className="text-xs sm:text-[13px] [&_td]:px-1 [&_th]:px-1 sm:[&_td]:px-2 sm:[&_th]:px-2 [&_td:not(:first-child)]:text-right [&_th:not(:first-child)]:text-right">
+          <TableHeader className="sticky top-0 z-10 bg-muted">
+            <TableRow>{columns.map((column, index) => <TableHead key={index} scope="col">{formatLabel(column)}</TableHead>)}</TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row, index) => (
+              <TableRow key={index}>
+                {row.map((cell, cellIndex) => (
+                  <TableCell key={cellIndex} className={cellIndex === 0 ? 'whitespace-nowrap text-muted-foreground' : 'whitespace-nowrap tabular-nums'}>
+                    {cellIndex === 0 && typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {total !== undefined && Number.isFinite(total) && total > rows.length && (
+          <p className="px-3 py-1.5 text-xs text-muted-foreground">共 {total} 行，仅显示前 {rows.length} 行</p>
+        )}
+      </div>
+    </div>
+  );
+};
 
 const Metrics: FC<{ entries: [string, Scalar][] }> = ({ entries }) => (
   <dl className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-6 gap-y-3">
@@ -136,9 +243,11 @@ const DictionaryResult: FC<{ value: Record<string, unknown> }> = ({ value }) => 
   );
 };
 
-export const ComputationResultView: FC<{ data: ComputationArtifactData }> = ({ data }) => (
+export const ComputationResultView: FC<{ data: ComputationArtifactData; actionFor?: PeriodAction }> = ({ data, actionFor }) => (
   <div className="space-y-3 text-sm">
-    <ResultValue value={data.result} />
+    <PeriodContext.Provider value={actionFor}>
+      <ResultValue value={data.result} />
+    </PeriodContext.Provider>
     {data.truncated && <p className="text-xs text-muted-foreground">结果较长，已截取前 200 行。</p>}
     {data.inputs.length > 0 && (
       <p className="text-xs text-muted-foreground">数据：{data.inputs.map((input) => input.description).join('；')}</p>

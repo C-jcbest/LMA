@@ -26,6 +26,7 @@ export interface InspectorSelection {
   messageId: string;
   stationId?: string;
   toolCallId?: string;
+  returnToTable?: string;
 }
 
 export interface StationSelection extends InspectorSelection {

@@ -182,10 +182,15 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
 
   return (
     <section aria-label="今日" className="aui-thread-welcome-root today mb-8">
+      {historical && latest?.inspection && (
+        <time dateTime={latest.inspection.finished_at} className="mb-2 block text-sm font-medium text-muted-foreground tabular-nums">
+          上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
+        </time>
+      )}
       <h1 className="text-2xl tracking-tight leading-snug font-semibold text-balance sm:text-3xl">{headline}</h1>
       <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-muted-foreground">
-        {latest?.inspection && (
-          <time dateTime={latest.inspection.finished_at} className={cn('w-full tabular-nums sm:w-auto', historical && 'font-medium text-foreground')}>
+        {!historical && latest?.inspection && (
+          <time dateTime={latest.inspection.finished_at} className="w-full tabular-nums sm:w-auto">
             上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
           </time>
         )}

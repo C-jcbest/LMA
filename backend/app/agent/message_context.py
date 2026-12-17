@@ -85,6 +85,9 @@ def _ask_target_line(target: dict) -> str:
     if target.get("station_uuid"):
         location += f"（station_uuid: {target['station_uuid']}）"
     subject = {"rainfall": "；资料：降雨（结束时刻不含）", "displacement": "；资料：位移"}.get(target.get("kind"), "")
+    direction = {"n": "北向", "e": "东向", "u": "垂直"}.get(target.get("axis"))
+    if direction:
+        subject += f"；选中方向：{direction}"
     reference = f"；原依据：{target['evidence_id']}" if target.get("evidence_id") else ""
     return f"ask_target: {location}：{start} 至 {end}{subject}{reference}"
 

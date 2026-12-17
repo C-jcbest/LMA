@@ -323,7 +323,18 @@ test('天气和计算引用直接打开对应依据，用户消息显示追问�
   const computation = {
     type: 'tool', id: 'compute-result', tool_call_id: 'compute', name: 'compute', content: '模型专用内容不得展示', status: 'success',
     artifact: { version: 1, kind: 'computation', status: 'success', evidence_id: 'Ecmp', data: {
-      description: '降雨前后北向变化对比', code: 'result = {}', inputs: [], result: { 降雨前_mm: 1.2, 降雨后_mm: 2.8 }, truncated: false,
+      description: '降雨前后北向变化对比', code: 'result = {}', inputs: [{ evidence_id: 'Elong', description: '位移' }],
+      result: {
+        降雨前_mm: 1.2, 降雨后_mm: 2.8,
+        分段速率: {
+          type: 'table', columns: ['时段', '天数', '起', '止', 'N速率(mm/day)', 'E速率(mm/day)', 'U速率(mm/day)', 'H速率(mm/day)'],
+          rows: [
+            ['全段', 95, '2026-08-01', '2026-11-03', 1, 2, 3, 4],
+            ['末周', 7, '2026-10-28', '2026-11-03', 2, 3, 4, 5],
+          ],
+        },
+      },
+      truncated: false,
     } },
   };
   const history = [
@@ -353,7 +364,15 @@ test('天气和计算引用直接打开对应依据，用户消息显示追问�
 
   await page.getByRole('button', { name: /查看依据 3：/ }).click();
   await expect(inspector(page).getByRole('heading', { name: '降雨前后北向变化对比' })).toBeVisible();
-  await expect(inspector(page).getByRole('cell', { name: '2.8' })).toBeVisible();
+  await expect(inspector(page).getByText('2.8', { exact: true })).toBeVisible();
+  const period = inspector(page).getByRole('button', { name: /查看曲线/ });
+  await expect(period).toHaveCount(1);
+  await period.click();
+  await inspector(page).getByRole('button', { name: /北向/ }).first().click();
+  await inspector(page).getByRole('button', { name: '问这段', exact: true }).click();
+  await expect(page.getByRole('list', { name: '追问对象' }).last()).toContainText('北向位移');
+  await inspector(page).getByRole('button', { name: '计算表' }).click();
+  await expect(period).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await inspector(page).getByRole('button', { name: '关闭依据' }).click();
   await expect(inspector(page)).toHaveCount(0);
@@ -675,7 +694,8 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   });
   await page.goto('/?threadId=report-session');
   const markdownFile = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  await page.getByRole('button', { name: '导出巡检报告' }).click();
+  await page.getByRole('menuitem', { name: 'Markdown', exact: true }).click();
   const markdown = await readFile((await (await markdownFile).path())!, 'utf8');
   expect(markdown).toContain('2026-11-03 16:00:00');
   expect(markdown).toContain('1 个建议调查　1 个数据不足');
@@ -684,11 +704,13 @@ test('巡检报告从本批次取得重点站、质量和截止时间，支持�
   expect(markdown).toContain('有效观测不足');
   expect(markdown).not.toContain('仅模型可读');
   const pdf = page.waitForEvent('download');
-  await page.getByRole('button', { name: '导出巡检 PDF' }).click();
+  await page.getByRole('button', { name: '导出巡检报告' }).click();
+  await page.getByRole('menuitem', { name: '简版 PDF' }).click();
   await (await pdf).saveAs(test.info().outputPath('监测巡检报告.pdf'));
   expect(requested).toEqual(['?include_images=false']);
   const illustrated = page.waitForEvent('download');
-  await page.getByRole('button', { name: '含附图 PDF' }).click();
+  await page.getByRole('button', { name: '导出巡检报告' }).click();
+  await page.getByRole('menuitem', { name: '含附图 PDF' }).click();
   expect((await illustrated).suggestedFilename()).toContain('含附图');
   expect(requested).toEqual(['?include_images=false', '']);
 });

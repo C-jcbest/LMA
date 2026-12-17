@@ -238,6 +238,12 @@ const PAGE_TITLES: Record<Exclude<Page, 'home'>, string> = {
 
 const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }) => {
   const { page, stationUuid, showConversation } = useNavigation();
+  const [visitedRecords, setVisitedRecords] = useState(page === 'records');
+  useEffect(() => {
+    if (page === 'records') {
+      setVisitedRecords(true);
+    }
+  }, [page]);
   const { selection, isSplit, closeInspector } = useStationInspector();
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const hasRoomForThreeColumns = useMediaQuery('(min-width: 1680px)');
@@ -412,7 +418,11 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
           {(page === 'home' || page === 'lab') && <TodayPage draft={homeDraft} onDraftChange={setHomeDraft} initialScopedOpen={page === 'lab'} />}
           {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
           <div className="h-full" hidden={page !== 'stations'}><StationsPage active={page === 'stations'} /></div>
-          {page === 'records' && <RecordsPage />}
+          {(visitedRecords || page === 'records') && (
+            <React.Activity mode={page === 'records' ? 'visible' : 'hidden'}>
+              <RecordsPage />
+            </React.Activity>
+          )}
           {[...mountedStations].map((id) => (
             <div key={id} className="h-full" hidden={id !== visibleStation}>
               <StationPage stationUuid={id} active={id === visibleStation} onRunningChange={(running) => {

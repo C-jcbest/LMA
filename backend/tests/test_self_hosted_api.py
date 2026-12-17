@@ -358,6 +358,12 @@ class SelfHostedApiTests(unittest.TestCase):
         self.assertIn("ask_target: 测试点（station_uuid: 44444444-4444-4444-4444-444444444444）："
                       "2026-09-03 00:00 至 2026-09-05 00:00；资料：位移；原依据：Egnss", self.model.inputs[-1][-1].text)
 
+        north = {**target, "axis": "n"}
+        self.assertEqual(self.run_message("看这条。", ask_targets=[north]).status_code, 200)
+        self.assertIn("资料：位移；选中方向：北向；原依据：Egnss", self.model.inputs[-1][-1].text)
+        self.assertEqual(self.run_message(ask_targets=[{**north, "axis": "x"}]).status_code, 422)
+        self.assertEqual(self.run_message(ask_targets=[{**north, "kind": "rainfall"}]).status_code, 422)
+
         coordinate_rainfall = {**target, "kind": "rainfall", "station_uuid": None, "station_name": "30.1, 103.5", "evidence_id": "Erain"}
         self.assertEqual(self.run_message("说说这里的降雨。", ask_targets=[coordinate_rainfall]).status_code, 200)
         self.assertIn("ask_target: 30.1, 103.5：2026-09-03 00:00 至 2026-09-05 00:00；资料：降雨", self.model.inputs[-1][-1].text)

@@ -263,45 +263,56 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
         {hasStations && (
           <>
             {groups.length > 1 && (
-              <div aria-label="按分组筛选" className="mt-5 flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-pressed={activeGroup === ALL_GROUPS}
-                  onClick={() => setGroup(ALL_GROUPS)}
-                  className={cn(
-                    'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    activeGroup === ALL_GROUPS
-                      ? 'border-foreground/30 bg-foreground text-background font-medium'
-                      : 'bg-card/50 text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
+              <>
+                <select
+                  aria-label="按分组筛选"
+                  className="mt-4 h-10 w-full rounded-lg border bg-background px-3 text-base sm:hidden"
+                  value={activeGroup}
+                  onChange={(event) => setGroup(event.target.value)}
                 >
-                  <span>全部分组</span>
-                  <span className="tabular-nums opacity-75">{stations.length}</span>
-                </button>
-                {groups.map((name) => {
-                  const members = stations.filter((station) => station.group_name === name);
-                  const hasAttention = members.some((station) => station.screening === '建议调查');
-                  const isActive = activeGroup === name;
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      aria-pressed={isActive}
-                      onClick={() => setGroup(isActive ? ALL_GROUPS : name)}
-                      className={cn(
-                        'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                        isActive
-                          ? 'border-foreground/30 bg-foreground text-background font-medium'
-                          : 'bg-card/50 text-muted-foreground hover:bg-muted hover:text-foreground',
-                      )}
-                    >
-                      {hasAttention && <span className="size-1.5 rounded-full bg-status-attention" aria-hidden />}
-                      <span>{name}</span>
-                      <span className="tabular-nums opacity-75">{members.length}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                  <option value={ALL_GROUPS}>全部分组 · {stations.length}</option>
+                  {groups.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+                <div aria-label="按分组筛选" className="mt-5 hidden flex-wrap sm:flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={activeGroup === ALL_GROUPS}
+                    onClick={() => setGroup(ALL_GROUPS)}
+                    className={cn(
+                      'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                      activeGroup === ALL_GROUPS
+                        ? 'border-foreground/30 bg-foreground text-background font-medium'
+                        : 'bg-card/50 text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    <span>全部分组</span>
+                    <span className="tabular-nums opacity-75">{stations.length}</span>
+                  </button>
+                  {groups.map((name) => {
+                    const members = stations.filter((station) => station.group_name === name);
+                    const hasAttention = members.some((station) => station.screening === '建议调查');
+                    const isActive = activeGroup === name;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setGroup(isActive ? ALL_GROUPS : name)}
+                        className={cn(
+                          'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                          isActive
+                            ? 'border-foreground/30 bg-foreground text-background font-medium'
+                            : 'bg-card/50 text-muted-foreground hover:bg-muted hover:text-foreground',
+                        )}
+                      >
+                        {hasAttention && <span className="size-1.5 rounded-full bg-status-attention" aria-hidden />}
+                        <span>{name}</span>
+                        <span className="tabular-nums opacity-75">{members.length}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Segmented label="筛选" value={filter} options={filterOptions} onValueChange={(value) => setFilter(value as Filter)} />

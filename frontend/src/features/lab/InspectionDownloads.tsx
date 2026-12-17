@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ChevronDown, Download, Loader2 } from 'lucide-react';
 import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,7 +11,7 @@ import { downloadReport } from '../monitoring/download-report';
 
 type Row = InspectionReport['rows'][number];
 const FORMATS = [
-  { format: 'pdf', label: '导出巡检 PDF' },
+  { format: 'pdf', label: '简版 PDF' },
   { format: 'illustrated', label: '含附图 PDF' },
   { format: 'markdown', label: 'Markdown' },
 ] as const;
@@ -206,19 +207,22 @@ export function InspectionDownloads({ id }: { id: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {FORMATS.map(({ format, label }) => (
-        <Button
-          key={format}
-          size="sm"
-          variant={format === 'pdf' ? 'outline' : 'ghost'}
-          disabled={!!busy}
-          aria-busy={busy === format}
-          onClick={() => void download(format)}
-        >
-          {busy === format && <Loader2 aria-hidden className="animate-spin" />}
-          {label}
-        </Button>
-      ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} aria-busy={!!busy}>
+            {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Download aria-hidden />}
+            {busy ? '正在导出' : '导出巡检报告'}
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          {FORMATS.map(({ format, label }) => (
+            <DropdownMenuItem key={format} onSelect={() => void download(format)}>
+              {label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       {failed && <span role="alert" className="text-sm text-destructive">报告未能导出，请重试。</span>}
       {report && createPortal(
         <div className="print-report" aria-hidden>

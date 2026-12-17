@@ -115,7 +115,8 @@ async def get_displacement(
       comparison_supported 两段都满足 trend_supported。
     - common_period：对比时按各测点都有有效观测的同一时刻计算的特征，failures 为未取得数据的测点。
     - horizontal_direction：方位角 azimuth_deg 从正北顺时针，magnitude_mm 为长度；
-      cumulative 为相对固定参考的累计水平位移，window_change 为本窗口首末水平变化。
+      cumulative 为相对固定参考的累计水平位移，window_change 为本窗口首末水平变化（地图箭头）。
+      两者仅使用北、东分量同时有效的观测，按各自实际时刻解读。
     - points：点数较少时附逐点相对固定参考的位移（dn/de/du）。需要逐条查看、自定义统计或对比站之间的差值时，
       把本结果的依据编号交给 compute 计算，不必重新取数。
     """
@@ -243,6 +244,23 @@ def _model_quality(quality: dict) -> dict:
     }
 
 
+def _horizontal_directions(series: DisplacementSeries) -> dict:
+    """水平矢量的两个分量必须同时观测。各轴独立统计的起止点可能不同。"""
+    shared = [point for point in series.observations if point.n is not None and point.e is not None]
+    if not shared:
+        return {}
+    first, last = shared[0], shared[-1]
+    offset = displacement_mm(last, series.reference)
+    cumulative = horizontal_direction(offset["dn"], offset["de"])
+    change = horizontal_direction((last.n - first.n) * 1000, (last.e - first.e) * 1000)
+    directions = {}
+    if cumulative:
+        directions["cumulative"] = {**cumulative, "time": last.data_time}
+    if change:
+        directions["window_change"] = {**change, "begin_time": first.data_time, "end_time": last.data_time}
+    return directions
+
+
 def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, include_points: bool | None) -> dict:
     station = series.station
     facts = {
@@ -257,13 +275,9 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
         "quality": _model_quality(series.quality),
         "features": {axis: _model_feature(feature) for axis, feature in features.items()},
     }
-    north, east = features.get("n", {}), features.get("e", {})
-    direction = {
-        "cumulative": horizontal_direction(north.get("cum_end_mm"), east.get("cum_end_mm")),
-        "window_change": horizontal_direction(north.get("net_change_mm"), east.get("net_change_mm")),
-    }
-    if any(direction.values()):
-        facts["horizontal_direction"] = {key: value for key, value in direction.items() if value}
+    directions = _horizontal_directions(series)
+    if directions:
+        facts["horizontal_direction"] = directions
     if any(axis in comparisons for axis in features):
         facts["split"] = {
             axis: {

@@ -90,6 +90,7 @@ class AskTarget(ApiInput):
     """用户在图表上选中、要追问的测点时间段；作为结构化上下文随消息保存，不写进正文。"""
     station_uuid: UUID | None = None
     kind: Literal["displacement", "rainfall"] | None = None
+    axis: Literal["n", "e", "u"] | None = None
     evidence_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$")
     station_name: str = Field(min_length=1, max_length=100)
     start: AwareDatetime
@@ -99,6 +100,8 @@ class AskTarget(ApiInput):
     def check_range(self):
         if self.station_uuid is None and self.kind != "rainfall":
             raise ValueError("位移追问需要指定测点。")
+        if self.axis is not None and self.kind != "displacement":
+            raise ValueError("只有位移追问可以指定方向。")
         if self.start >= self.end:
             raise ValueError("追问时间段的开始必须早于结束。")
         return self
@@ -312,6 +315,8 @@ def ask_target_record(target: AskTarget) -> dict:
         record["station_uuid"] = str(target.station_uuid)
     if target.kind is not None:
         record["kind"] = target.kind
+    if target.axis is not None:
+        record["axis"] = target.axis
     if target.evidence_id is not None:
         record["evidence_id"] = target.evidence_id
     return record

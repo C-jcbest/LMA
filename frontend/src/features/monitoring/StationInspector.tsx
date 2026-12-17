@@ -29,6 +29,8 @@ import {
   type TimelineMode,
 } from './timeline';
 import type { ChartRange, ChartSelection } from './TimelineChart';
+import { chartMillis } from './chart-time';
+import { ComputationResultView, type PeriodAction } from './tools/ComputationResultView';
 import { GnssResultView } from './tools/GnssResultView';
 import { NumericalResultView } from './tools/NumericalResultView';
 import { SiteEnvironmentResultView } from './tools/SiteEnvironmentResultView';
@@ -227,11 +229,13 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
       chartColors,
   ), [rainfall, data, peerSeries, mode, chartColors, axis]);
 
-  const viewId = [toolCallId, mode, axis ?? 'all'].join(':');
+  const chartStateKey = toolCallId + ':' + mode;
+  const viewId = chartStateKey + ':' + (axis ?? 'all');
 
   const askAbout = (target: ChartRange | ChartSelection) => {
     const source = station.series.find((item) => item.toolCallId === toolCallId)!;
-    attachAskTarget(timelineAskTarget(target, source, station.weather));
+    const selectedAxis = mode === 'components' || !peerSeries.length ? axis : undefined;
+    attachAskTarget(timelineAskTarget(target, source, station.weather, selectedAxis));
     if (isSplit) {
       composerInputRef.current?.focus();
     } else {
@@ -302,8 +306,8 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
               onAsk={askAbout}
               askDisabled={isThreadRunning}
               hasRainfall={rainfall.length > 0}
-              initialState={viewState.charts.get(viewId)}
-              onStateChange={(state) => viewState.charts.set(viewId, state)}
+              initialState={viewState.charts.get(chartStateKey)}
+              onStateChange={(state) => viewState.charts.set(chartStateKey, state)}
             />
           </Suspense>
         </ErrorBoundary>
@@ -398,7 +402,7 @@ const InspectorBody: FC<InspectorBodyProps> = ({
   onSelectStation,
   onClose,
 }) => {
-  const { viewStates, selection, openStation, canExpand, isFullscreen, toggleFullscreen } = useStationInspector();
+  const { viewStates, selection, openStation, openEvidence, canExpand, isFullscreen, toggleFullscreen } = useStationInspector();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const saved = useMemo(() => {
     let state = viewStates.current.get(viewKey);
@@ -474,6 +478,12 @@ const InspectorBody: FC<InspectorBodyProps> = ({
     <>
       <header className="flex min-h-12 shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
         <div className="flex min-w-0 items-baseline gap-3">
+          {selection?.returnToTable && (
+            <Button type="button" size="sm" variant="ghost" className="-ms-2 gap-1"
+              onClick={() => openEvidence({ messageId: selection.messageId, toolCallId: selection.returnToTable! })}>
+              <ChevronLeftIcon aria-hidden />计算表
+            </Button>
+          )}
           {title}
           {showDeviceStatus && <StationStatus status={station.status} />}
         </div>
@@ -582,13 +592,40 @@ const InspectorBody: FC<InspectorBodyProps> = ({
 };
 
 interface EvidenceBodyProps {
+  stations: readonly StationEvidence[];
   envelope: ToolArtifactEnvelope;
   title: ReactNode;
   onClose: () => void;
 }
 
-const EvidenceBody: FC<EvidenceBodyProps> = ({ envelope, title, onClose }) => {
-  const { canExpand, isFullscreen, toggleFullscreen } = useStationInspector();
+const EvidenceBody: FC<EvidenceBodyProps> = ({ envelope, stations, title, onClose }) => {
+  const { canExpand, isFullscreen, toggleFullscreen, selection, openStation, viewStates } = useStationInspector();
+  const inputId = envelope.kind === 'computation' && envelope.data.inputs.length === 1
+    ? envelope.data.inputs[0]!.evidence_id : undefined;
+  const sources = inputId ? stations.flatMap((station) => station.series
+    .filter((source) => source.evidence_id === inputId)
+    .map((source) => ({ station, source }))) : [];
+  const actionFor: PeriodAction = (start, end) => {
+    if (sources.length !== 1 || !selection?.toolCallId) return;
+    const { source, station } = sources[0]!;
+    if (source.data.downsampled) return;
+    const times = source.data.points.map((point) => chartMillis(point.time))
+      .filter((time) => time >= start && time < end);
+    if (times.length < 2 || times[0]! >= times.at(-1)!) return;
+    return () => {
+      const viewKey = selection.messageId + ':' + station.id;
+      const saved: InspectorViewState = viewStates.current.get(viewKey) ?? { charts: new Map() };
+      saved.mode = 'components';
+      saved.charts.set(source.toolCallId + ':components', {
+        selection: { start: times[0]!, end: times.at(-1)!, kind: 'displacement' },
+      });
+      viewStates.current.set(viewKey, saved);
+      openStation({
+        messageId: selection.messageId, stationId: station.id, toolCallId: source.toolCallId,
+        returnToTable: selection.toolCallId,
+      });
+    };
+  };
   return (
     <>
       <header className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b px-4 sm:px-6">
@@ -603,7 +640,9 @@ const EvidenceBody: FC<EvidenceBodyProps> = ({ envelope, title, onClose }) => {
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6">
-        <InlineEvidenceResult envelope={envelope} />
+        {envelope.kind === 'computation'
+          ? <ComputationResultView data={envelope.data} actionFor={actionFor} />
+          : <InlineEvidenceResult envelope={envelope} />}
       </div>
     </>
   );
@@ -715,7 +754,7 @@ export const StationInspector: FC = () => {
     >
       {isSplit && <PanelResizeHandle label="调整聊天与依据宽度" panelId="station-evidence" edge="left" {...resize.handleProps} />}
       {!station ? (
-        <EvidenceBody key={viewKey} envelope={evidence!.envelope} title={title} onClose={close} />
+        <EvidenceBody key={viewKey} stations={stations} envelope={evidence!.envelope} title={title} onClose={close} />
       ) : (
         <InspectorBody
           key={viewKey}

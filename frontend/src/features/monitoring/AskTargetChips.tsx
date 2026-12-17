@@ -32,7 +32,7 @@ export const ComposerAskTargets: FC = () => {
           const label = askTargetLabel(target);
           return (
             <motion.li
-              key={label}
+              key={[target.evidenceId, target.stationUuid, target.start, target.end, label].join(':')}
               layout
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1, transition: SPRING_SNAPPY }}
@@ -68,7 +68,7 @@ export const MessageAskTargets: FC = () => {
       {targets.map((target) => {
         const label = askTargetLabel(target);
         return (
-          <li key={label} className={CHIP_CLASS}>
+          <li key={[target.evidenceId, target.stationUuid, target.start, target.end, label].join(':')} className={CHIP_CLASS}>
             <TargetIcon kind={target.kind} />
             <span className="min-w-0 truncate">{label}</span>
           </li>

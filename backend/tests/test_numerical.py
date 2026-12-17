@@ -281,6 +281,23 @@ class MonitoringDataCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(direction['cumulative']['magnitude_mm'], 3 * 5 ** .5, places=3)
         self.assertEqual(direction['window_change']['azimuth_deg'], 63.4)
 
+    async def test_horizontal_direction_requires_simultaneous_observations(self):
+        hourly = [
+            point(NOW - timedelta(hours=3), None, 200.009),
+            point(NOW - timedelta(hours=2), 100.001, 200.002),
+            point(NOW - timedelta(hours=1), 100.004, 200.002),
+            point(NOW, 100.008, ""),
+        ]
+        platform = FakePlatform([STATION_A], {STATION_A.station_uuid: hourly})
+        result = await displacement(platform, station_name_or_uuid='测试点', **window(hours=3))
+        direction = json.loads(result.content)['horizontal_direction']
+        self.assertEqual(direction['cumulative']['azimuth_deg'], 26.6)
+        self.assertEqual(direction['cumulative']['time'], hourly[2].data_time)
+        self.assertEqual(direction['window_change'], {
+            'azimuth_deg': 0.0, 'magnitude_mm': 3.0,
+            'begin_time': hourly[1].data_time, 'end_time': hourly[2].data_time,
+        })
+
     async def test_horizontal_direction_is_omitted_without_fixed_reference_or_change(self):
         hourly = [point(NOW - timedelta(hours=i), 100) for i in range(3)]
         platform = FakePlatform([STATION_B], {STATION_B.station_uuid: hourly})

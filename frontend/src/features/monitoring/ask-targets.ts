@@ -5,9 +5,12 @@ import type { ComposerState, useAui } from '@assistant-ui/react';
 
 export type AskKind = 'displacement' | 'rainfall';
 
+export type DisplacementAxis = 'n' | 'e' | 'u';
+
 export interface AskTarget {
   stationUuid?: string;
   kind?: AskKind;
+  axis?: DisplacementAxis;
   evidenceId?: string;
   stationName: string;
   start: number;
@@ -17,6 +20,7 @@ export interface AskTarget {
 export interface AskTargetRecord {
   station_uuid?: string;
   kind?: AskKind;
+  axis?: DisplacementAxis;
   evidence_id?: string;
   station_name: string;
   start: string;
@@ -43,6 +47,7 @@ export const askTargetsOfMessage = (custom: Record<string, unknown> | undefined)
   return (records as AskTargetRecord[]).map((record) => ({
     stationUuid: record.station_uuid,
     kind: record.kind,
+    axis: record.axis,
     evidenceId: record.evidence_id,
     stationName: record.station_name,
     start: Date.parse(record.start),
@@ -53,6 +58,7 @@ export const askTargetsOfMessage = (custom: Record<string, unknown> | undefined)
 export const toAskTargetRecords = (targets: readonly AskTarget[]): AskTargetRecord[] => targets.map((target) => ({
   station_uuid: target.stationUuid,
   kind: target.kind,
+  axis: target.axis,
   evidence_id: target.evidenceId,
   station_name: target.stationName,
   start: new Date(target.start).toISOString(),
@@ -60,7 +66,7 @@ export const toAskTargetRecords = (targets: readonly AskTarget[]): AskTargetReco
 }));
 
 const isSameTarget = (a: AskTarget, b: AskTarget) =>
-  a.stationUuid === b.stationUuid && a.stationName === b.stationName && a.kind === b.kind
+  a.stationUuid === b.stationUuid && a.stationName === b.stationName && a.kind === b.kind && a.axis === b.axis
   && a.evidenceId === b.evidenceId && a.start === b.start && a.end === b.end;
 
 const setAskTargets = (aui: Aui, targets: AskTarget[]) => {
@@ -111,15 +117,18 @@ export const askTargetLabel = (target: AskTarget) => {
   if (target.kind === 'rainfall') {
     return date + '降雨 · ' + target.stationName;
   }
-  return target.stationName + ' · ' + date + (target.kind === 'displacement' ? '位移' : '');
+  const direction = target.axis ? { n: '北向', e: '东向', u: '垂直' }[target.axis] : '';
+  return target.stationName + ' · ' + date + direction + (target.kind === 'displacement' ? '位移' : '');
 };
 
 export function timelineAskTarget(
   range: ChartRange | ChartSelection,
   series: ToolArtifactEnvelopeFor<'gnss_series'>,
   weather: readonly ToolArtifactEnvelopeFor<'weather'>[],
+  selectedAxis?: DisplacementAxis,
 ): AskTarget {
   const kind = range.kind ?? 'displacement';
+  const axis = kind === 'displacement' ? selectedAxis : undefined;
   let evidenceId = series.evidence_id;
   // 日值查询需要实际观测时刻。空窗保留用户选中的原始范围，不向外吸附。
   if (kind === 'displacement' && !series.data.downsampled && range.end > range.start) {
@@ -127,9 +136,9 @@ export function timelineAskTarget(
       const time = chartMillis(point.time);
       return time >= range.start && time <= range.end;
     });
-    if (points.length) {
+    if (points.length >= 2 && chartMillis(points[0]!.time) < chartMillis(points.at(-1)!.time)) {
       return {
-        ...range, kind, evidenceId, stationUuid: series.data.station_uuid, stationName: series.data.station_name,
+        ...range, kind, axis, evidenceId, stationUuid: series.data.station_uuid, stationName: series.data.station_name,
         start: chartMillis(points[0]!.time), end: chartMillis(points.at(-1)!.time),
       };
     }
@@ -140,5 +149,5 @@ export function timelineAskTarget(
     const matches = weather.filter(({ data }) => data.query.history_start_date <= begin && data.query.history_end_date >= end);
     evidenceId = matches.length === 1 ? matches[0]?.evidence_id : undefined;
   }
-  return { ...range, kind, evidenceId, stationUuid: series.data.station_uuid, stationName: series.data.station_name };
+  return { ...range, kind, axis, evidenceId, stationUuid: series.data.station_uuid, stationName: series.data.station_name };
 }
