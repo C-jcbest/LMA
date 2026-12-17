@@ -28,6 +28,9 @@ from app.business_time import BUSINESS_TIMEZONE, BUSINESS_TZ, TIME_FORMAT, busin
 DEFAULT_HISTORY_DAYS = 7
 MAX_HOURLY_VALUES_FOR_MODEL = 168
 MAX_DAILY_VALUES_FOR_MODEL = 30
+_NOTABLE_RAIN_DAY_MM = 10.0
+_NOTABLE_RAIN_EPISODE_MM = 20.0
+_AXIS_LABELS = {"n": "北向", "e": "东向", "u": "垂向"}
 _ARCHIVE_CACHE_TTL_SECONDS = 6 * 3600
 _ARCHIVE_CACHE_MAX_ENTRIES = 128
 _archive_cache: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
@@ -209,27 +212,115 @@ def _today_hourly_precipitation(payload: dict, today: date) -> dict:
     return {"time": [stamp for stamp, _ in pairs], "precipitation": [value for _, value in pairs]}
 
 
-async def _rain_events_with_rates(
-    station_uuid: str, daily: dict, history_start: date, history_end: date,
-) -> tuple[list[dict], str | None]:
-    """强降雨过程与测点主方向前后速率；与测点页同一算法（app/rainfall.py），取每日固定时刻位移。"""
-    days = [
-        {"date": day, "value": value if isinstance(value, (int, float)) else None}
-        for day, value in zip(daily.get("time", []), daily.get("precipitation_sum") or [])
-    ]
-    events = heavy_rain_events(days)
-    if not events:
-        return [], None
+async def _fetch_station_daily_points(
+    station_uuid: str, history_start: date, history_end: date,
+) -> tuple[list[dict] | None, str | None]:
+    """与天气请求并行取测点每日固定时刻位移，供强降雨前后速率和逐月对比使用。"""
     now = business_now().replace(tzinfo=None)
     begin = datetime.combine(history_start - timedelta(days=RESPONSE_WINDOW_DAYS), datetime.min.time())
     end = min(datetime.combine(history_end + timedelta(days=RESPONSE_WINDOW_DAYS + 1), datetime.min.time()), now)
     if (end - begin).days > MAX_WINDOW_DAYS["daily"]:
-        return [asdict(event) for event in events], "历史期间过长，未计算降雨前后的位移速率；缩短到一年以内可得到"
-    async with monitoring() as data:
-        station = await data.resolve_station(station_uuid)
-        series = await data.displacement(station, begin.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT), "daily")
-    points = series_artifact_data(series)["points"]
-    return [asdict(event) for event in with_displacement_rates(events, points)], None
+        return None, "历史期间过长，未计算降雨前后的位移速率；缩短到一年以内可得到"
+    try:
+        async with monitoring() as data:
+            station = await data.resolve_station(station_uuid)
+            series = await data.displacement(station, begin.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT), "daily")
+        return series_artifact_data(series)["points"], None
+    except Exception:
+        logging.getLogger(__name__).warning("rain-response displacement fetch failed", exc_info=True)
+        return None, "降雨响应对应的测点日位移暂未取得"
+
+
+def _main_displacement_axis(points: list[dict]) -> str | None:
+    best: tuple[str, float] | None = None
+    for axis in ("n", "e", "u"):
+        values = [float(point[axis]) for point in points if isinstance(point.get(axis), (int, float)) and math.isfinite(point[axis])]
+        if len(values) < 2:
+            continue
+        change = abs(values[-1] - values[0])
+        if best is None or change > best[1]:
+            best = (axis, change)
+    return best[0] if best else None
+
+
+def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | None:
+    """按自然月汇总雨量与主方向/水平位移净变化，只给客观分段数值。"""
+    axis = _main_displacement_axis(points)
+    if not axis or not days:
+        return None
+    rain_by_month: dict[str, list[float]] = {}
+    days_by_month: dict[str, int] = {}
+    valid_dates: set[str] = set()
+    for day in days:
+        date_str = str(day["date"])
+        valid_dates.add(date_str)
+        month = date_str[:7]
+        days_by_month[month] = days_by_month.get(month, 0) + 1
+        if isinstance(day["value"], (int, float)):
+            rain_by_month.setdefault(month, []).append(float(day["value"]))
+    points_by_month: dict[str, list[dict]] = {}
+    for point in points:
+        stamp = str(point.get("time", ""))
+        if stamp[:10] in valid_dates:
+            points_by_month.setdefault(stamp[:7], []).append(point)
+    months = []
+    for month in sorted(days_by_month):
+        rain_values = rain_by_month.get(month, [])
+        month_points = sorted(points_by_month.get(month, []), key=lambda item: item["time"])
+        axis_vals = [float(p[axis]) for p in month_points if isinstance(p.get(axis), (int, float)) and math.isfinite(p[axis])]
+        ne_vals = [
+            (float(p["n"]), float(p["e"]))
+            for p in month_points
+            if isinstance(p.get("n"), (int, float)) and math.isfinite(p["n"])
+            and isinstance(p.get("e"), (int, float)) and math.isfinite(p["e"])
+        ]
+        row: dict = {
+            "month": month,
+            "days": days_by_month[month],
+            "rain_mm": round(sum(rain_values), 1),
+            "rainy_days": sum(1 for v in rain_values if v >= 0.1),
+            "disp_samples": len(axis_vals),
+        }
+        if len(axis_vals) >= 2:
+            row["main_axis_net_mm"] = round((axis_vals[-1] - axis_vals[0]) * 1000, 2)
+        if len(ne_vals) >= 2:
+            dn = (ne_vals[-1][0] - ne_vals[0][0]) * 1000
+            de = (ne_vals[-1][1] - ne_vals[0][1]) * 1000
+            row["horizontal_vector_mm"] = round(math.hypot(dn, de), 2)
+        months.append(row)
+    return {"axis": axis, "axis_name": _AXIS_LABELS[axis], "months": months} if months else None
+
+
+def _build_rain_response(daily: dict, points: list[dict] | None, history_span_days: int) -> dict:
+    days = [
+        {"date": day, "value": value if isinstance(value, (int, float)) else None}
+        for day, value in zip(daily.get("time", []), daily.get("precipitation_sum") or [])
+    ]
+    heavy = heavy_rain_events(days)
+    if heavy and points:
+        with_displacement_rates(heavy, points)
+    payload: dict = {
+        "rain_events": [asdict(event) for event in heavy],
+        "rain_threshold_mm": HEAVY_RAIN_MM,
+    }
+    if not heavy:
+        notable = [
+            event for event in heavy_rain_events(days, threshold_mm=_NOTABLE_RAIN_DAY_MM)
+            if event.total_mm >= _NOTABLE_RAIN_EPISODE_MM
+        ]
+        if len(notable) > 3:
+            notable = sorted(notable, key=lambda item: item.total_mm, reverse=True)[:3]
+            notable.sort(key=lambda item: item.start)
+        if notable:
+            if points:
+                with_displacement_rates(notable, points)
+            payload["notable_rain_events"] = [asdict(event) for event in notable]
+            payload["notable_rain_rule"] = f"无单日达到 {HEAVY_RAIN_MM:g} mm 大雨；按单日≥{_NOTABLE_RAIN_DAY_MM:g} mm 且过程累计≥{_NOTABLE_RAIN_EPISODE_MM:g} mm 提取主要降雨过程"
+    if history_span_days >= 28 and points:
+        monthly = _monthly_rain_displacement(days, points)
+        if monthly:
+            payload["monthly_rain_displacement"] = monthly
+    return payload
 
 
 def _summarize_daily_for_model(daily: dict) -> dict:
@@ -336,9 +427,22 @@ async def query_weather(
     if hourly:
         history_params["hourly"] = "precipitation"
 
+    history_span_days = 0 if skip_archive else (history_end - history_start).days + 1
+    include_rain_response = (
+        rain_response if rain_response is not None else (station_uuid is not None and history_span_days >= 14)
+    )
+    should_fetch_displacement = bool(include_rain_response and station_uuid and not skip_archive)
+    station_points: list[dict] | None = None
+    rain_note: str | None = None
     if skip_archive:
         forecast, forecast_error = await _fetch_part(FORECAST_ENDPOINT, forecast_params, "forecast")
         history, history_error = {}, None
+    elif should_fetch_displacement:
+        (forecast, forecast_error), (history, history_error), (station_points, rain_note) = await asyncio.gather(
+            _fetch_part(FORECAST_ENDPOINT, forecast_params, "forecast"),
+            _fetch_part(ARCHIVE_ENDPOINT, history_params, "archive"),
+            _fetch_station_daily_points(station_uuid, history_start, history_end),
+        )
     else:
         (forecast, forecast_error), (history, history_error) = await asyncio.gather(
             _fetch_part(FORECAST_ENDPOINT, forecast_params, "forecast"),
@@ -421,17 +525,17 @@ async def query_weather(
         "forecast": forecast_series,
         "source": {"provider": "Open-Meteo"},
     }
-    history_span_days = 0 if skip_archive else (history_end - history_start).days + 1
-    include_rain_response = (
-        rain_response if rain_response is not None else (station_uuid is not None and history_span_days >= 14)
-    )
+    rain_extra: dict = {}
     if include_rain_response and station_uuid and history:
-        events, note = await _rain_events_with_rates(station_uuid, history_series["daily"], history_start, history_end)
-        data["rain_events"] = events
-        data["rain_threshold_mm"] = HEAVY_RAIN_MM
-        if note:
-            limitations.append(note)
-    facts = {**data, "limitations": limitations} if limitations else dict(data)
+        response_data = _build_rain_response(history_series["daily"], station_points, history_span_days)
+        data["rain_events"] = response_data["rain_events"]
+        data["rain_threshold_mm"] = response_data["rain_threshold_mm"]
+        for key in ("notable_rain_events", "notable_rain_rule", "monthly_rain_displacement"):
+            if key in response_data:
+                rain_extra[key] = response_data[key]
+        if rain_note:
+            limitations.append(rain_note)
+    facts = {**data, **rain_extra, "limitations": limitations} if limitations else {**data, **rain_extra}
     history_for_model = dict(history_series)
     daily_count = len(history_series.get("daily", {}).get("time", []))
     if daily_count > MAX_DAILY_VALUES_FOR_MODEL:

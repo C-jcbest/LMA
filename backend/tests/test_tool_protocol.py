@@ -305,7 +305,13 @@ class ToolProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("message", message.artifact["data"])
 
     async def test_site_evidence_isolates_external_network_failures(self):
-        self.use_platform(FakePlatform(stations=[station(latitude="30", longitude="120")]))
+        peer = station(
+            uuid="22222222-2222-2222-2222-222222222222",
+            name="对比站",
+            latitude="30.001",
+            longitude="120.0",
+        )
+        self.use_platform(FakePlatform(stations=[station(latitude="30", longitude="120"), peer]))
         request = httpx.Request("GET", "https://example.invalid")
         response = httpx.Response(503, request=request)
         mock_fetch = AsyncMock(side_effect=[
@@ -319,6 +325,63 @@ class ToolProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.artifact["data"]["geology"]["name"], "泥盆系灰岩")
         self.assertIsNone(message.artifact["data"].get("terrain"))
         self.assertTrue(any("缺少地形证据" in item for item in message.artifact["limitations"]))
+        facts = json.loads(message.content)
+        self.assertEqual(len(facts["same_group_peers"]), 1)
+        self.assertEqual(facts["same_group_peers"][0]["station_name"], "对比站")
+        self.assertGreater(facts["same_group_peers"][0]["distance_m"], 90)
+
+    async def test_station_weather_includes_notable_rain_and_monthly_summary_without_breaking_artifact(self):
+        from datetime import date, datetime, timedelta
+        from app.beidou.client import GnssDataPoint
+        st = station(latitude="31.5", longitude="103.3")
+        start = date(2026, 9, 1)
+        days = [(start + timedelta(days=i)).isoformat() for i in range(40)]
+        rain = [0.0] * 40
+        rain[10], rain[11], rain[12] = 15.0, 12.0, 11.0  # 38mm 过程，单日未达 25mm 大雨
+        disp_points = [
+            GnssDataPoint(
+                data_time=(datetime(2026, 8, 25, 15, 0, 0) + timedelta(days=i)).strftime("%Y-%m-%d %H:%M:%S"),
+                n=100.0 - i * 0.0002, e=200.0 + i * 0.0001, u=50.0,
+            )
+            for i in range(55)
+        ]
+        self.use_platform(FakePlatform(stations=[st], series={st.station_uuid: disp_points}))
+
+        async def fetch(endpoint, params):
+            if endpoint == weather.FORECAST_ENDPOINT:
+                return {"timezone": "Asia/Shanghai", "current": {"time": "2026-10-15T12:00", "temperature_2m": 10.0}}
+            return {
+                "timezone": "Asia/Shanghai",
+                "daily": {
+                    "time": days,
+                    "precipitation_sum": rain,
+                    "precipitation_hours": [0] * 40,
+                    "temperature_2m_max": [18.0] * 40,
+                    "temperature_2m_min": [8.0] * 40,
+                    "snowfall_sum": [0.0] * 40,
+                    "wind_speed_10m_max": [10.0] * 40,
+                    "wind_gusts_10m_max": [20.0] * 40,
+                },
+            }
+
+        with patch.object(weather, "_fetch_json", AsyncMock(side_effect=fetch)):
+            message, _ = await self.run_tool(
+                weather.query_weather,
+                {"station_name_or_uuid": "测试站", "start_date": days[0], "end_date": days[-1]},
+            )
+        self.assertEqual(message.status, "success")
+        facts = json.loads(message.content)
+        self.assertEqual(facts["rain_events"], [])
+        self.assertEqual(len(facts["notable_rain_events"]), 1)
+        self.assertEqual(facts["notable_rain_events"][0]["total_mm"], 38.0)
+        self.assertIsNotNone(facts["notable_rain_events"][0]["rate_before_mm_day"])
+        monthly = facts["monthly_rain_displacement"]
+        self.assertEqual(len(monthly["months"]), 2)
+        for row in monthly["months"]:
+            self.assertLessEqual(row["disp_samples"], row["days"])
+        # display artifact 严格遵守 WeatherArtifactData，不混入模型专用摘要字段
+        self.assertNotIn("notable_rain_events", message.artifact["data"])
+        self.assertNotIn("monthly_rain_displacement", message.artifact["data"])
 
     async def test_site_evidence_without_terrain_or_geology_is_a_failure(self):
         self.use_platform(FakePlatform(stations=[station(latitude="30", longitude="120")]))

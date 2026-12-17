@@ -1,6 +1,7 @@
 """测点与位移工具：按问题取数，返回模型可直接使用的特征；逐点数据按需提供。"""
 
 import asyncio
+from collections import Counter
 from datetime import datetime, timedelta
 
 from langchain_core.tools import tool
@@ -27,7 +28,8 @@ from app.monitoring_data import (
 from app.observations import station_reference
 
 _MAX_REQUESTED_POINTS = 1000
-_MAX_EVENTS_FOR_MODEL = 5
+_MAX_EVENTS_FOR_MODEL = 2
+_PRIMARY_AXES = frozenset({"n", "e", "u"})
 _FEATURE_FIELDS_FOR_MODEL = (
     "metric_name", "count", "begin_time", "end_time", "effective_span_hours",
     "cum_start_mm", "cum_end_mm", "net_change_mm", "robust_slope_mm_day", "trend_supported",
@@ -197,18 +199,74 @@ def _rounded(value):
 
 def _model_event(event: dict) -> dict:
     compact = {key: _rounded(event[key]) for key in _EVENT_FIELDS_FOR_MODEL if event.get(key) is not None}
+    if compact.get("observed_until") == compact.get("time"):
+        compact.pop("observed_until", None)
+    if compact.get("held_hours") == 0 and compact.get("held_until") == compact.get("time"):
+        compact.pop("held_until", None)
     compact["later_gap_count"] = len(event["later_unknown_intervals"])
     return compact
 
 
-def _model_feature(feature: dict) -> dict:
+def _event_summary(events: list[dict], *, total_count: int, cadence_hours: float | None) -> dict:
+    """对全部候选跳变做客观数值汇总，不作平台定性；避免截取前几条时遮蔽整体分布。"""
+    def _above_noise(event: dict, field: str) -> bool:
+        value = event.get(field)
+        if value is None:
+            return False
+        noise = event.get("noise_mm") or 0.0
+        return abs(value) >= max(3.0 * noise, 1.0)
+
+    shifted_holds = [event.get("held_hours") or 0.0 for event in events if _above_noise(event, "level_shift_mm")]
+    summary: dict = {
+        "total": total_count,
+        "zero_hold_count": sum(1 for event in events if (event.get("held_hours") or 0) == 0),
+        "max_shifted_held_hours": _rounded(max(shifted_holds) if shifted_holds else 0.0),
+        "max_abs_step_mm": _rounded(max(abs(event["step_mm"]) for event in events)),
+        "nonzero_tail_shift_count": sum(1 for event in events if _above_noise(event, "tail_shift_mm")),
+    }
+    if len(events) < total_count:
+        summary["summarized_count"] = len(events)
+    tail_shifts = [abs(event["tail_shift_mm"]) for event in events if event.get("tail_shift_mm") is not None]
+    if tail_shifts:
+        summary["max_abs_tail_shift_mm"] = _rounded(max(tail_shifts))
+    if cadence_hours is not None and cadence_hours < 24 and len(events) >= 3:
+        hour_counts = Counter(str(event["time"])[11:16] for event in events if len(str(event.get("time", ""))) >= 16)
+        if hour_counts:
+            summary["hour_counts"] = dict(hour_counts.most_common(6))
+    return summary
+
+
+def _select_representative_events(events: list[dict], limit: int) -> list[dict]:
+    if len(events) <= limit:
+        return events
+    ranked = sorted(
+        events,
+        key=lambda event: (
+            abs(event["tail_shift_mm"]) if event.get("tail_shift_mm") is not None else -1.0,
+            event.get("held_hours") or 0.0,
+            abs(event.get("step_mm") or 0.0),
+        ),
+        reverse=True,
+    )
+    selected = ranked[:limit]
+    selected.sort(key=lambda event: event.get("time", ""))
+    return selected
+
+
+def _model_feature(feature: dict, *, include_events: bool = True) -> dict:
     compact = {
         key: _rounded(feature.get(key))
         for key in _FEATURE_FIELDS_FOR_MODEL if feature.get(key) not in (None, [], "")
     }
     events = feature.get("events") or []
     if events:
-        compact["events"] = [_model_event(event) for event in events[:_MAX_EVENTS_FOR_MODEL]]
+        total_count = feature.get("event_count") or len(events)
+        compact["event_summary"] = _event_summary(
+            events, total_count=total_count, cadence_hours=feature.get("cadence_hours"),
+        )
+        if include_events:
+            representative = _select_representative_events(events, _MAX_EVENTS_FOR_MODEL)
+            compact["events"] = [_model_event(event) for event in representative]
     return compact
 
 
@@ -276,12 +334,32 @@ def _auto_stage_comparison(series: DisplacementSeries) -> dict | None:
         }
     if not axes:
         return None
-    return {
+    result = {
         "split_time": split_time,
         "earlier_span": f"{series.observations[0].data_time[:10]} 至 {split_time[:10]}",
         "recent_span": f"{split_time[:10]} 至 {series.observations[-1].data_time[:10]}",
         "axes": axes,
     }
+    if series.cadence_hours >= 24:
+        cutoff_7d = (last_dt - timedelta(days=7)).strftime(TIME_FORMAT)
+        tail = [point for point in series.observations if point.data_time >= cutoff_7d]
+        if len(tail) >= 3:
+            tail_features = window_features(tail, series.station, tail[0].data_time, tail[-1].data_time, series.cadence_hours, "recent_7d")
+            recent_7d_axes = {}
+            for axis in ("n", "e", "u", "h"):
+                tf = tail_features.get(axis)
+                if tf and tf.get("net_change_mm") is not None:
+                    recent_7d_axes[axis] = {
+                        "net_mm": _rounded(tf["net_change_mm"]),
+                        "slope_mm_day": _rounded(tf.get("robust_slope_mm_day")),
+                    }
+            if recent_7d_axes:
+                result["recent_7d_same_cadence"] = {
+                    "span": f"{tail[0].data_time} 至 {tail[-1].data_time}",
+                    "count": len(tail),
+                    "axes": recent_7d_axes,
+                }
+    return result
 
 
 def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, include_points: bool | None) -> dict:
@@ -296,7 +374,10 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
         },
         "reference_m": series.reference,
         "quality": _model_quality(series.quality),
-        "features": {axis: _model_feature(feature) for axis, feature in features.items()},
+        "features": {
+            axis: _model_feature(feature, include_events=axis in _PRIMARY_AXES)
+            for axis, feature in features.items()
+        },
     }
     directions = _horizontal_directions(series)
     if directions:

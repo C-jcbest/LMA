@@ -142,6 +142,33 @@ async def _fetch_geology(latitude: float, longitude: float) -> tuple[dict[str, A
         return None, "地质服务暂不可用，缺少地质证据"
 
 
+def _distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    lat_rad = math.radians((lat1 + lat2) / 2.0)
+    dy = (lat2 - lat1) * 111_320.0
+    dx = (lon2 - lon1) * 111_320.0 * math.cos(lat_rad)
+    return round(math.hypot(dx, dy), 1)
+
+
+def _same_group_peers(center: dict, stations: list[dict], limit: int = 15) -> list[dict]:
+    center_uuid = center.get("station_uuid")
+    lat0, lon0 = center.get("latitude"), center.get("longitude")
+    peers = []
+    for item in stations:
+        if item.get("station_uuid") == center_uuid:
+            continue
+        peer: dict = {
+            "station_name": item.get("station_name"),
+            "station_type": item.get("station_type"),
+            "station_status": item.get("station_status"),
+        }
+        lat, lon = item.get("latitude"), item.get("longitude")
+        if lat0 is not None and lon0 is not None and lat is not None and lon is not None:
+            peer["distance_m"] = _distance_meters(lat0, lon0, lat, lon)
+        peers.append(peer)
+    peers.sort(key=lambda item: item.get("distance_m", float("inf")))
+    return peers[:limit]
+
+
 @tool(response_format="content_and_artifact", args_schema=SiteEnvironmentInput)
 async def inspect_site_environment(
     station_name_or_uuid: str,
@@ -201,6 +228,7 @@ async def inspect_site_environment(
         "ok": True,
         "station": center,
         "same_group_station_count": len(map_stations),
+        "same_group_peers": _same_group_peers(center, stations),
         "terrain": terrain,
         "geology": geology,
         "limitations": limitations,

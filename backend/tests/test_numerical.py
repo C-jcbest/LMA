@@ -318,3 +318,47 @@ class MonitoringDataCacheTests(unittest.IsolatedAsyncioTestCase):
         platform = FakePlatform([STATION_B], {STATION_B.station_uuid: hourly})
         result = await displacement(platform, station_name_or_uuid=STATION_B.station_uuid, **window(hours=2))
         self.assertNotIn('horizontal_direction', json.loads(result.content))
+
+    async def test_hourly_event_summary_captures_hour_distribution_and_omits_derived_events(self):
+        from datetime import datetime
+        # 5 天逐小时序列，每天 00:00 出现短暂尖峰并在下一小时回落
+        start = datetime(2026, 11, 1, 0, 0, 0)
+        hourly = []
+        for h in range(5 * 24):
+            moment = start + timedelta(hours=h)
+            spike = 0.005 if moment.hour == 0 and h > 0 else 0.0
+            hourly.append(point(moment, 100.0 + spike))
+        platform = FakePlatform([STATION_A], {STATION_A.station_uuid: hourly})
+        result = await displacement(
+            platform,
+            station_name_or_uuid='测试点',
+            begin_time=start.strftime('%Y-%m-%d %H:%M:%S'),
+            end_time=(start + timedelta(hours=5 * 24 - 1)).strftime('%Y-%m-%d %H:%M:%S'),
+            sampling='hourly',
+        )
+        facts = json.loads(result.content)
+        n_feature = facts['features']['n']
+        self.assertIn('event_summary', n_feature)
+        self.assertIn('00:00', n_feature['event_summary']['hour_counts'])
+        self.assertEqual(n_feature['event_summary']['nonzero_tail_shift_count'], 0)
+        self.assertLessEqual(len(n_feature.get('events', [])), 2)
+        self.assertIn('event_summary', facts['features']['h'])
+        self.assertNotIn('events', facts['features']['h'])
+
+    async def test_long_daily_stage_comparison_includes_recent_7d_same_cadence(self):
+        from datetime import datetime
+        start = datetime(2026, 9, 1, 15, 0, 0)
+        daily = [point(start + timedelta(days=i), 100.0 + i * 0.0002, 200.0 + i * 0.0001) for i in range(60)]
+        platform = FakePlatform([STATION_A], {STATION_A.station_uuid: daily})
+        result = await displacement(
+            platform,
+            station_name_or_uuid='测试点',
+            begin_time=start.strftime('%Y-%m-%d %H:%M:%S'),
+            end_time=(start + timedelta(days=59)).strftime('%Y-%m-%d %H:%M:%S'),
+            sampling='daily',
+        )
+        stage = json.loads(result.content)['stage_comparison']
+        self.assertIn('recent_7d_same_cadence', stage)
+        recent = stage['recent_7d_same_cadence']
+        self.assertEqual(recent['count'], 8)
+        self.assertAlmostEqual(recent['axes']['n']['net_mm'], 1.4, places=2)

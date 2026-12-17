@@ -119,13 +119,15 @@ async def compute(
 
     代码中可用 pd、np、math、statistics；data[依据编号] 是对应数据，只有一个输入时也可直接用 df。
     - 位移：DataFrame，索引为无时区 DatetimeIndex（time 已是索引，不是列；切片用无时区字符串如 '2026-10-01'）。
-      列 n/e/u 为原始坐标（m），dn/de/du/dh/dd 为相对平台固定参考的位移（mm，参考缺失时为 NaN）。
+      仅包含 8 列原始/位移序列：n/e/u 为原始坐标（m），dn/de/du/dh/dd 为相对平台固定参考的位移（mm，参考缺失时为 NaN）；
+      不含工具返回的 features、stage_comparison、quality 等统计字典。
       与逐日天气按天对齐时用 df.index.normalize() 或 df.resample('D')。
       该依据带对比站时，peers[依据编号] 是 {测点名: 同样结构的 DataFrame}。
     - 天气：字典，可能含 "daily"（列 precipitation_sum/precipitation_hours/temperature_2m_max/temperature_2m_min/
       snowfall_sum/wind_speed_10m_max/wind_gusts_10m_max，索引为零点无时区 DatetimeIndex）、
       "hourly"/"today_hourly"（列 precipitation，无时区 DatetimeIndex）、"forecast"（逐日预报 DataFrame）。
-    - 场地环境、测点台账、已有计算结果：原样的 JSON 值（字典或列表）。
+    - 测点台账：测点字典列表 list[dict]（直接遍历，不是 {"stations": ...}）。
+    - 场地环境、已有计算结果：原样的 JSON 值（字典或列表）。
     相关统计尽量一次算完并赋给 result（数值、字典、Series 或 DataFrame，表格最多返回 200 行）。
     输入依据保留原始数据，变量仅在本次计算有效。print 的内容也会返回，无需重复打印 result。
     result 会原样以表格展示给用户：字典的键、列名和索引用简短的中文业务名称并注明单位（如“累计降雨(mm)”）；
