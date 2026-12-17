@@ -304,6 +304,11 @@ test('测点状态、复制导出及引用定位依据时间窗口', async ({ pa
   const structure = pdf.toString('latin1');
   expect(structure).toContain('/ToUnicode');
   expect(structure).not.toContain('/Subtype /Image');
+  const fontBytes = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter((entry) => new URL(entry.name).pathname.endsWith('.woff'))
+    .reduce((bytes, resource) => bytes + (resource as PerformanceResourceTiming).decodedBodySize, 0));
+  expect(fontBytes).toBeGreaterThan(0);
+  expect(fontBytes).toBeLessThan(1_000_000);
   await download.saveAs(test.info().outputPath('调查材料.pdf'));
   await expect(page.locator('.print-report')).toHaveCount(0);
 

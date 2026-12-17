@@ -27,3 +27,6 @@ backend/evaluations/results/
 .claude/worktrees/
 
 .claude/launch.json
+
+frontend/src/generated/report-fonts/
+frontend/public/licenses/noto-sans-*.txt
