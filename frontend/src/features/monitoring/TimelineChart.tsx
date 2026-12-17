@@ -9,7 +9,6 @@ import {
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
-  MarkPointComponent,
   ToolboxComponent,
   TooltipComponent,
 } from 'echarts/components';
@@ -29,7 +28,6 @@ echarts.use([
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
-  MarkPointComponent,
   ToolboxComponent,
   TooltipComponent,
   CanvasRenderer,

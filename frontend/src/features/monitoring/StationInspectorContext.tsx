@@ -99,6 +99,17 @@ export function StationInspectorProvider({ children, canSplit = true }: { childr
     setIsClosing(true);
   }, [isSplit]);
 
+  const openEvidence = useCallback((next: EvidenceSelection) => {
+    const sameSource = selection?.messageId === next.messageId && selection.toolCallId === next.toolCallId;
+    const saved = next.stationId ? viewStates.current.get(next.messageId + ':' + next.stationId) : undefined;
+    const changedWindow = saved?.selectedToolCallId && saved.selectedToolCallId !== next.toolCallId;
+    if (sameSource && !changedWindow && !isClosing) {
+      closeInspector();
+      return;
+    }
+    open(next);
+  }, [selection, isClosing, closeInspector, open]);
+
   const finishClose = useCallback(() => {
     setSelection(null);
     setIsClosing(false);
@@ -137,9 +148,9 @@ export function StationInspectorProvider({ children, canSplit = true }: { childr
   const value = useMemo(
     () => ({
       selection, selectionVersion, isClosing, isSplit, canExpand, isFullscreen, toggleFullscreen, viewStates, composerInputRef, attachAskTarget,
-      openStation: open, openEvidence: open, closeInspector, finishClose,
+      openStation: open, openEvidence, closeInspector, finishClose,
     }),
-    [selection, selectionVersion, isClosing, isSplit, canExpand, isFullscreen, toggleFullscreen, attachAskTarget, open, closeInspector, finishClose],
+    [selection, selectionVersion, isClosing, isSplit, canExpand, isFullscreen, toggleFullscreen, attachAskTarget, open, openEvidence, closeInspector, finishClose],
   );
 
   return (

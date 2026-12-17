@@ -118,19 +118,19 @@ describe('测点时间轴数据', () => {
     expect(option.dataZoom[0].xAxisIndex).toEqual([0, 1]);
     expect(option.axisPointer.link).toEqual([{ xAxisIndex: 'all' }]);
     const names = option.series.map((item: { name: string }) => item.name);
-    expect(names).toEqual(['缺测', '北向 N', '东向 E', '垂直 U', '台阶', '日降雨']);
+    expect(names).toEqual(['缺测', '北向 N', '东向 E', '垂直 U', '日降雨']);
     expect(option.series[0].markArea.data).toHaveLength(1);
     expect(option.legend.data.map((item: string | { name: string }) => (typeof item === 'string' ? item : item.name)))
       .toEqual(['北向 N', '东向 E', '垂直 U', '日降雨', '缺测']);
     expect(option.series[1].connectNulls).toBe(false);
     expect(option.yAxis[1].name).toBe('mm');
 
-    const [middle, value, start, end] = option.series[5].data[0].value;
+    const [middle, value, start, end] = option.series[4].data[0].value;
     const day = (time: string) => Date.parse(time + '+08:00');
     expect([middle, value, start, end]).toEqual([day('2026-11-02T12:00:00'), 7, day('2026-11-02T00:00:00'), day('2026-11-03T00:00:00')]);
   });
 
-  it('数值检测到的台阶标在对应方向曲线的发生时刻，附方向、幅度与时刻', () => {
+  it('存在跳变事件也不在曲线和图例叠加标志', () => {
     const option = buildTimelineOption({
       data: series({
         features: { n: { events: [{ time: '2026-11-03 00:00:00', step_mm: 4 }] } },
@@ -139,12 +139,8 @@ describe('测点时间轴数据', () => {
       peers: [],
       mode: 'components',
     }, colors) as Record<string, any>;
-    const steps = option.series.find((item: { name: string }) => item.name === '台阶');
-    expect(steps.markPoint.data).toEqual([{
-      name: '北向台阶 +4.0 mm · 11-03 00:00', coord: [Date.parse('2026-11-03T00:00:00+08:00'), 4],
-      itemStyle: { color: 'north', borderColor: 'surface', borderWidth: 1.25 },
-    }]);
-    expect(option.legend.data).toContainEqual(expect.objectContaining({ name: '台阶' }));
+    expect(option.series.every((item: { markPoint?: unknown }) => !item.markPoint)).toBe(true);
+    expect(option.legend.data).not.toContainEqual(expect.objectContaining({ name: '台阶' }));
   });
 
   it('同组对比显示本测点水平位移和同组灰线，没有降雨时只有一个绘图区', () => {
@@ -157,7 +153,7 @@ describe('测点时间轴数据', () => {
     }, colors) as Record<string, any>;
 
     expect(option.grid).toHaveLength(1);
-    expect(option.series.map((item: { name: string }) => item.name)).toEqual(['缺测', '测试点 B', '测试点 A 水平', '台阶']);
+    expect(option.series.map((item: { name: string }) => item.name)).toEqual(['缺测', '测试点 B', '测试点 A 水平']);
     expect(option.series[1].lineStyle.color).toBe('peer');
   });
 });

@@ -314,6 +314,8 @@ test('测点状态、复制导出及引用定位依据时间窗口', async ({ pa
   await inspector(page).getByRole('radio', { name: /08-01 至 11-03/ }).click();
   await page.getByRole('button', { name: /查看依据 2：/ }).first().click();
   await expect(inspector(page).getByRole('radio', { name: /11-01 至 11-03/ })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: /查看依据 2：/ }).first().click();
+  await expect(inspector(page)).not.toBeVisible();
 });
 
 test('天气和计算引用直接打开对应依据，用户消息显示追问对象', async ({ page }) => {
@@ -771,4 +773,49 @@ test('同窗长期复核只输出可核算的观测摘要，跨窗保留回答�
   const full = await markdown();
   expect(full).toContain('复核原文 [1] [2]');
   expect(full).not.toContain('复核摘要');
+});
+
+test('调查进行中切换观测窗口，后续工具和回答完成都不覆盖选择', async ({ page }) => {
+  await mockApi(page);
+  const history = proseHistory();
+  await page.route('**/api/sessions/report-session/state', (route) => route.fulfill({
+    json: { values: { messages: [history[0]] }, latest_run: { status: 'running' } },
+  }));
+  await page.addInitScript(() => {
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith('/runs/active')) return fetch(input, init);
+      const stream = new ReadableStream({
+        start(controller) {
+          window.addEventListener('test-message', (event) => {
+            const data = (event as CustomEvent).detail;
+            if (!data) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(new TextEncoder().encode('event: messages/complete\ndata: ' + JSON.stringify([data]) + '\n\n'));
+          });
+          document.body.dataset.stream = 'connected';
+        },
+      });
+      return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
+  });
+  await page.goto('/?threadId=report-session');
+  await expect(page.locator('body')).toHaveAttribute('data-stream', 'connected');
+  const emit = (detail: unknown) => page.evaluate((value) => {
+    window.dispatchEvent(new CustomEvent('test-message', { detail: value }));
+  }, detail);
+  await emit(history[1]);
+  await emit(history[3]);
+  await page.getByRole('button', { name: /测试点 A.*11-01 至 11-03/ }).first().click();
+  await emit(history[2]);
+  const long = inspector(page).getByRole('radio', { name: /08-01 至 11-03/ });
+  await long.click();
+  await expect(long).toHaveAttribute('aria-checked', 'true');
+  await emit(history.at(-1));
+  await emit(null);
+  await expect(page.getByRole('button', { name: '导出调查 PDF' }).last()).toBeVisible();
+  await expect(long).toHaveAttribute('aria-checked', 'true');
 });

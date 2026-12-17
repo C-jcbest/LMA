@@ -43,7 +43,7 @@ const formatCell = (value: unknown) => {
 const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; caption?: string }> = ({ columns, rows, total, caption }) => (
   <div className="space-y-1.5">
     {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
-    <div className="max-h-80 overflow-auto rounded-md border">
+    <div className="max-h-96 overflow-auto rounded-md border">
       <Table containerClassName="overflow-visible">
         <TableHeader className="sticky top-0 z-10 bg-muted">
           <TableRow>{columns.map((column, index) => <TableHead key={index} scope="col">{formatLabel(column)}</TableHead>)}</TableRow>
@@ -52,7 +52,7 @@ const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; ca
           {rows.map((row, index) => (
             <TableRow key={index}>
               {row.map((cell, cellIndex) => (
-                <TableCell key={cellIndex} className={cellIndex === 0 ? 'whitespace-nowrap text-muted-foreground' : undefined}>
+                <TableCell key={cellIndex} className={cellIndex === 0 ? 'whitespace-nowrap text-muted-foreground' : 'whitespace-nowrap tabular-nums'}>
                   {cellIndex === 0 && typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)}
                 </TableCell>
               ))}

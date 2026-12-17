@@ -116,21 +116,35 @@ interface TimelineViewProps {
 }
 
 const uniqueSeriesOptions = (seriesList: readonly GnssArtifactData[]) => {
+  // 同站对比可能复用本站的整条序列，比较对象仍保留在各自的依据中。
+  const groups = new Map<string, number[]>();
+  seriesList.forEach((item, index) => {
+    const { station_uuid, begin_time, end_time, sampling, reference, points, quality } = item;
+    const key = JSON.stringify([station_uuid, begin_time, end_time, sampling, reference, points, quality]);
+    const group = groups.get(key);
+    if (group) {
+      group.push(index);
+    } else {
+      groups.set(key, [index]);
+    }
+  });
+  const distinct = Array.from(groups.values());
   const counts = new Map<string, number>();
-  for (const item of seriesList) {
-    const label = seriesLabel(item);
+  for (const indexes of distinct) {
+    const label = seriesLabel(seriesList[indexes[0]!]!);
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const seen = new Map<string, number>();
-  return seriesList.map((item, index) => {
-    const base = seriesLabel(item);
+  return distinct.map((indexes) => {
+    const index = indexes[0]!;
+    const base = seriesLabel(seriesList[index]!);
     const total = counts.get(base) ?? 1;
     if (total === 1) {
-      return { value: String(index), label: base };
+      return { indexes, value: String(index), label: base };
     }
     const order = (seen.get(base) ?? 0) + 1;
     seen.set(base, order);
-    return { value: String(index), label: `${base} (${order})` };
+    return { indexes, value: String(index), label: `${base} (${order})` };
   });
 };
 
@@ -167,11 +181,11 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {seriesList.length > 1 ? (
+        {seriesOptions.length > 1 ? (
           <div className="max-w-full overflow-x-auto">
             <Segmented
               label="时间窗口"
-              value={String(selectedIndex)}
+              value={seriesOptions.find((option) => option.indexes.includes(selectedIndex))!.value}
               options={seriesOptions}
               onValueChange={(value) => onSelectIndex(Number(value))}
             />
@@ -336,12 +350,17 @@ const InspectorBody: FC<InspectorBodyProps> = ({
     [station.series],
   );
   const seriesList = useMemo(() => sortedSeries.map((item) => item.data), [sortedSeries]);
-  const [selectedIndex, updateSelectedIndex] = useState(
-    () => Math.max(0, sortedSeries.findIndex((item) => item.toolCallId === (saved.selectedToolCallId ?? focusToolCallId))),
-  );
+  // 新的引用才改变焦点。流式结果会重新排序，用户选择始终绑定来源而非数组位置。
+  const [choice, choose] = useState(() => ({
+    version: selectionVersion, id: saved.selectedToolCallId ?? focusToolCallId,
+  }));
+  const targetId = choice.version === selectionVersion ? choice.id : focusToolCallId ?? saved.selectedToolCallId;
+  const selectedIndex = Math.max(0, sortedSeries.findIndex((item) => item.toolCallId === targetId));
+  const current = sortedSeries[selectedIndex];
   const setSelectedIndex = (index: number) => {
-    saved.selectedToolCallId = sortedSeries[index]?.toolCallId;
-    updateSelectedIndex(index);
+    const id = sortedSeries[index]!.toolCallId;
+    saved.selectedToolCallId = id;
+    choose({ version: selectionVersion, id });
   };
 
   const peers = useMemo(
@@ -371,11 +390,7 @@ const InspectorBody: FC<InspectorBodyProps> = ({
     if (!focusToolCallId) return;
     const targetTab = saved.tab ?? initialTab(station, focusToolCallId);
     updateActiveTab(targetTab);
-    const matchingIndex = sortedSeries.findIndex((item) => item.toolCallId === focusToolCallId);
-    if (matchingIndex >= 0) {
-      updateSelectedIndex(matchingIndex);
-    }
-  }, [selectionVersion, focusToolCallId, station, sortedSeries, saved]);
+  }, [selectionVersion, focusToolCallId, station, saved]);
 
   const siteEvidence = station.site.find((item) => item.toolCallId === focusToolCallId) ?? station.site.at(-1);
   let noteToolCallId = focusToolCallId;
@@ -484,11 +499,11 @@ const InspectorBody: FC<InspectorBodyProps> = ({
             </TabsContent>
           )}
           <TabsContent value="details" className="space-y-8">
-            {sortedSeries.filter((item) => Object.keys(item.data.features ?? {}).length > 0).map((item) => (
-              <DetailSection key={item.toolCallId} title={`数值特征 · ${seriesLabel(item.data)}`}>
-                <NumericalResultView data={item.data} />
+            {current && Object.keys(current.data.features ?? {}).length > 0 && (
+              <DetailSection title={'数值特征 · ' + seriesLabel(current.data)}>
+                <NumericalResultView data={current.data} />
               </DetailSection>
-            ))}
+            )}
             {hasTimeline && (
               <Collapsible className="rounded-lg border">
                 <CollapsibleTrigger className="group/raw flex min-h-10 w-full items-center gap-2 px-3 text-start text-sm font-medium transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -543,7 +558,7 @@ export const StationInspector: FC = () => {
   const titleId = useId();
   const resize = usePanelResize({
     storageKey: 'lma-inspector-width',
-    defaultWidth: Math.min(896, window.innerWidth * 0.56),
+    defaultWidth: Math.min(640, window.innerWidth * 0.39),
     minWidth: 420,
     maxWidth: 1000,
     side: 'right',

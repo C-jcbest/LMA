@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useAuiState } from '@assistant-ui/react';
 import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
-import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent } from 'echarts/components';
+import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
@@ -25,7 +25,7 @@ import {
   type ChartColors,
 } from './timeline';
 
-echarts.use([CustomChart, LineChart, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, SVGRenderer]);
+echarts.use([CustomChart, LineChart, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
 
 const PRINT_COLORS: ChartColors = {
   text: 'hsl(240 10% 8%)',

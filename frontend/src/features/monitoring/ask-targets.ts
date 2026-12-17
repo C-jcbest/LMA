@@ -1,6 +1,6 @@
 import type { ToolArtifactEnvelopeFor } from '@/types/envelope';
 import type { ChartRange, ChartSelection } from './TimelineChart';
-import { chartClock } from './chart-time';
+import { chartClock, chartMillis } from './chart-time';
 import type { ComposerState, useAui } from '@assistant-ui/react';
 
 export type AskKind = 'displacement' | 'rainfall';
@@ -121,6 +121,19 @@ export function timelineAskTarget(
 ): AskTarget {
   const kind = range.kind ?? 'displacement';
   let evidenceId = series.evidence_id;
+  // 日值查询需要实际观测时刻。空窗保留用户选中的原始范围，不向外吸附。
+  if (kind === 'displacement' && !series.data.downsampled && range.end > range.start) {
+    const points = series.data.points.filter((point) => {
+      const time = chartMillis(point.time);
+      return time >= range.start && time <= range.end;
+    });
+    if (points.length) {
+      return {
+        ...range, kind, evidenceId, stationUuid: series.data.station_uuid, stationName: series.data.station_name,
+        start: chartMillis(points[0]!.time), end: chartMillis(points.at(-1)!.time),
+      };
+    }
+  }
   if (kind === 'rainfall') {
     const begin = chartClock(range.start).slice(0, 10);
     const end = chartClock(range.end - 1).slice(0, 10);

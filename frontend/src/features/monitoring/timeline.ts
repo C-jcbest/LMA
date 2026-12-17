@@ -15,7 +15,6 @@ const MIN_PEER_OVERLAP_RATIO = 0.5;
 const RAINFALL_SERIES_NAME = '日降雨';
 const GAP_SERIES_NAME = '缺测';
 const UNAVAILABLE_SERIES_NAME = '观测空缺';
-const STEP_SERIES_NAME = '台阶';
 const DAY_MILLIS = 24 * 60 * 60 * 1000;
 const AXES = ['n', 'e', 'u'] as const;
 
@@ -206,34 +205,6 @@ export function peerSeriesFor(
   return result;
 }
 
-export interface StepEvent {
-  axis: Axis | 'h';
-  time: string;
-  stepMillimeters: number;
-}
-
-export function stepEventsOf(data: GnssArtifactData, axes: readonly (Axis | 'h')[]): StepEvent[] {
-  const events: StepEvent[] = [];
-  for (const axis of axes) {
-    const axisEvents = data.features?.[axis]?.events;
-    if (!Array.isArray(axisEvents)) continue;
-    for (const event of axisEvents) {
-      if (typeof event !== 'object' || event === null) continue;
-      const { time, step_mm: step } = event as Record<string, unknown>;
-      if (typeof time === 'string' && typeof step === 'number') {
-        events.push({ axis, time, stepMillimeters: step });
-      }
-    }
-  }
-  return events;
-}
-
-const AXIS_LABELS: Record<Axis | 'h', string> = { n: '北向', e: '东向', u: '垂直', h: '水平' };
-
-
-export const stepEventText = (event: StepEvent) =>
-  `${AXIS_LABELS[event.axis]}台阶 ${formatSigned(event.stepMillimeters, MILLIMETER_DIGITS)} mm · ${event.time.slice(5, 16)}`;
-
 export interface ChartColors {
   text: string;
   mutedText: string;
@@ -258,29 +229,6 @@ export interface TimelineInput {
   mode: TimelineMode;
   findings?: readonly ScreeningFinding[];
 }
-
-const stepMarks = (
-  events: readonly StepEvent[],
-  points: readonly DisplacementPoint[],
-  colorOf: (axis: Axis | 'h') => string,
-  borderColor: string,
-) => {
-  const valueAt = new Map(points.map((point) => [point.time, point]));
-  return {
-    symbol: 'triangle',
-    symbolSize: 9,
-    label: { show: false },
-    tooltip: { trigger: 'item', formatter: (params: { name: string }) => params.name },
-    data: events.flatMap((event) => {
-      const value = valueAt.get(event.time)?.[event.axis];
-      if (typeof value !== 'number') {
-        return [];
-      }
-      const color = colorOf(event.axis);
-      return [{ name: stepEventText(event), coord: [toMillis(event.time), value], itemStyle: { color, borderColor, borderWidth: 1.25 } }];
-    }),
-  };
-};
 
 const displacementLine = (
   name: string,
@@ -345,7 +293,7 @@ interface TooltipItem {
 
 const formatTooltip = (params: TooltipItem | TooltipItem[]) => {
   const items = (Array.isArray(params) ? params : [params])
-    .filter((item) => item.seriesName !== GAP_SERIES_NAME && item.seriesName !== UNAVAILABLE_SERIES_NAME && item.seriesName !== STEP_SERIES_NAME);
+    .filter((item) => item.seriesName !== GAP_SERIES_NAME && item.seriesName !== UNAVAILABLE_SERIES_NAME);
   const lines = items.map((item) => {
     const value = Array.isArray(item.value) ? item.value[1] : item.value;
     if (item.seriesName === RAINFALL_SERIES_NAME && Array.isArray(item.value)) {
@@ -391,9 +339,6 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
         displacementLine(`${data.station_name} 水平`, lineValues('h'), colors.primary, 2.25, 'series'),
       ];
 
-  const axisColors: Record<Axis | 'h', string> = { n: colors.north, e: colors.east, u: colors.up, h: colors.primary };
-  const steps = stepEventsOf(data, mode === 'components' ? AXES : ['h']);
-  const hasSteps = steps.length > 0;
   const gapName = data.quality?.coordinate_note ? UNAVAILABLE_SERIES_NAME : GAP_SERIES_NAME;
   const hasGaps = data.summary.gaps.length > 0;
 
@@ -402,25 +347,22 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
     markArea: gapBands(data.summary.gaps, colors),
   };
   const inspectionMarkers = (findings ?? []).flatMap((finding) => finding.time ? [{ name: finding.text, xAxis: toMillis(finding.time) }] : []);
-  const stepSeries = {
-    ...displacementLine(STEP_SERIES_NAME, [], colors.mutedText, 0),
-    markPoint: stepMarks(steps, displacement, (axis) => axisColors[axis], colors.surface),
-    ...(inspectionMarkers.length > 0 ? {
-      markLine: {
-        symbol: 'none',
-        label: {
-          show: true,
-          position: 'insideEndTop',
-          formatter: '巡检线索',
-          color: colors.mutedText,
-          fontSize: 11,
-        },
-        tooltip: { trigger: 'item', formatter: (params: { name: string }) => params.name },
-        lineStyle: { color: colors.mutedText, type: 'dashed' },
-        data: inspectionMarkers,
+  const inspectionSeries = inspectionMarkers.length ? [{
+    ...displacementLine('巡检线索', [], colors.mutedText, 0),
+    markLine: {
+      symbol: 'none',
+      label: {
+        show: true,
+        position: 'insideEndTop',
+        formatter: '巡检线索',
+        color: colors.mutedText,
+        fontSize: 11,
       },
-    } : {}),
-  };
+      tooltip: { trigger: 'item', formatter: (params: { name: string }) => params.name },
+      lineStyle: { color: colors.mutedText, type: 'dashed' },
+      data: inspectionMarkers,
+    },
+  }] : [];
 
   const axisLine = { lineStyle: { color: colors.border } };
   const axisLabel = { color: colors.mutedText, fontSize: 12, hideOverlap: true };
@@ -462,7 +404,6 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
       data: [
         ...(mode === 'components' ? lines : lines.slice(-1)).map((line) => line.name),
         ...(hasRainfall ? [RAINFALL_SERIES_NAME] : []),
-        ...(hasSteps ? [{ name: STEP_SERIES_NAME, icon: 'triangle', itemStyle: { color: colors.mutedText } }] : []),
         ...(hasGaps ? [{ name: gapName, icon: 'rect', itemStyle: { color: colors.gap } }] : []),
       ],
     },
@@ -515,7 +456,7 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
     series: [
       gapSeries,
       ...lines,
-      stepSeries,
+      ...inspectionSeries,
       ...(hasRainfall ? [rainfallSeries(rainfall, colors)] : []),
     ],
   };
