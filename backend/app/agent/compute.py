@@ -125,7 +125,8 @@ async def compute(
     输入依据保留原始数据，变量仅在本次计算有效。print 的内容也会返回，无需重复打印 result。
     result 会原样以表格展示给用户：字典的键、列名和索引用简短的中文业务名称并注明单位（如“累计降雨(mm)”）；
     几组同类指标（如前后两段的天数、雨量、最大日雨量）用 DataFrame 每组一行，不要嵌套字典。
-    除 pandas、numpy、math、statistics 外不能导入其他模块，也不能读写文件。
+    类型判断用 isinstance，例如 isinstance(df, pd.DataFrame)。不支持 type()、下划线开头的变量（含单独的 _）
+    或私有属性。除 pandas、numpy、math、statistics 外不能导入其他模块，也不能读写文件。
     """
     try:
         validate_code(code)

@@ -77,6 +77,8 @@
 
 ## 调查可观测性
 
+- 每轮对话和巡检结束记录一行 run_timing。计时从服务端创建运行对象到关闭分发队列，首个非空公开正文与首个工具结果分别计时，未出现时为 None。消息计数是本轮收到和发布的 messages 事件数，不含状态快照或重复订阅，不等于模型 token 数。此日志只含运行编号、模式、状态、时长、工具错误数和消息计数，不含问题、工具参数或正文。
+
 - [observability.py](../backend/app/observability.py) 管理可选 Langfuse 追踪：默认关闭，必须显式配置项目地址与密钥；本地 `.env` 和容器环境统一由 Settings 传入 SDK，不依赖 SDK 自行读取文件。生产选用 Langfuse Cloud，不在 LMA 主机部署追踪数据库。
 - 每轮 SSE 执行时创建独立 CallbackHandler，与 `run_id` 确定性关联；`session_id` 归组同一会话的多轮调查。只在实际执行 `astream` 时加入 callbacks，不把追踪句柄写入会话状态。官方集成记录模型 token 用量、工具参数与结果，并识别错误 ToolMessage；整轮 success 不代表所有工具成功。
 - 根观察记录 success/error/cancelled；正常关闭服务时在工作线程等待 SDK 队列发送完成，每轮结束不做同步 flush。网络导出由 SDK 后台批量处理，不在调查关键路径等待 Cloud 接收。

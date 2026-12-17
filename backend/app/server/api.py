@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dt_time, timedelta
+from time import monotonic
 from typing import Annotated, Callable, Literal
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
@@ -52,6 +53,7 @@ from app.server.stations import TimelineWindow, find_station, load_station_serie
 from app.server.storage import SessionStorage, connection_pool
 
 logger = logging.getLogger(__name__)
+stream_logger = logging.getLogger("uvicorn.lma.stream")
 
 
 class ApiInput(BaseModel):
@@ -168,11 +170,18 @@ class ActiveRun:
     events_since_values: list[dict] = field(default_factory=list)
     project: Callable[[dict], dict] = project_state
 
+    _started: float = field(default_factory=monotonic)
+    _first_text_ms: int | None = None
+    _first_tool_ms: int | None = None
+    _tool_errors: int = 0
+    _received: int = 0
+    _sent: int = 0
     _pending: list[AIMessageChunk] = field(default_factory=list)
     _flush_handle: asyncio.TimerHandle | None = None
     _stream_key: tuple | None = None
 
     def publish_message(self, message: BaseMessage, metadata: dict) -> None:
+        self._received += 1
         node = metadata.get("langgraph_node")
         if not isinstance(message, AIMessageChunk):
             self.flush_messages()
@@ -219,7 +228,19 @@ class ActiveRun:
             projected["response_metadata"].get("finish_reason"), projected.get("chunk_position"),
         )):
             return
+        if isinstance(message, ToolMessage):
+            if self._first_tool_ms is None:
+                self._first_tool_ms = self._elapsed_ms()
+            if message.status == "error":
+                self._tool_errors += 1
+        elif isinstance(message, AIMessage) and self._first_text_ms is None:
+            if any(block.get("type") == "text" and block.get("text", "").strip() for block in projected["content"]):
+                self._first_text_ms = self._elapsed_ms()
+        self._sent += 1
         self.publish(sse_event("messages", [projected, {"langgraph_node": node}]))
+
+    def _elapsed_ms(self) -> int:
+        return round((monotonic() - self._started) * 1000)
 
     def publish(self, event: dict) -> None:
         if event["event"] != "messages":
@@ -248,11 +269,17 @@ class ActiveRun:
             self.subscribers.add(queue)
         return queue
 
-    def close(self) -> None:
+    def close(self, *, status: str, mode: str) -> None:
         self.flush_messages()
         for queue in self.subscribers:
             queue.put_nowait(None)
         self.subscribers.clear()
+        stream_logger.info(
+            "run_timing run_id=%s mode=%s status=%s total_ms=%d first_text_ms=%s first_tool_result_ms=%s "
+            "tool_errors=%d messages_received=%d messages_sent=%d",
+            self.id, mode, status, self._elapsed_ms(), self._first_text_ms, self._first_tool_ms,
+            self._tool_errors, self._received, self._sent,
+        )
 
 
 async def relay_events(control: ActiveRun, queue: asyncio.Queue):
@@ -742,7 +769,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         finally:
             active_runs.pop(key, None)
             control.finished.set()
-            control.close()
+            control.close(status=status, mode="quick" if quick_mode else "default")
 
     @app.post("/sessions/{session_id}/runs")
     async def stream_run(session_id: UUID, body: RunInput):
@@ -782,8 +809,9 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 }
             await app.state.storage.start_run(key, control.id)
             queue = control.subscribe(catch_up=False)
+            quick_mode = body.quick_mode if messages else snapshot.values.get("quick_mode", False)
             control.task = asyncio.create_task(
-                execute_run(control, key, messages, config, branch, quick_mode=body.quick_mode)
+                execute_run(control, key, messages, config, branch, quick_mode=quick_mode)
             )
         except BaseException:
             active_runs.pop(key, None)
@@ -887,7 +915,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 await app.state.storage.finish_lab_inspection(key, status, lab_summary(final_state).get("label"))
             active_lab_runs.pop(key, None)
             control.finished.set()
-            control.close()
+            control.close(status=status, mode="inspection")
 
     async def start_lab_run(key: str, scope: dict, question: HumanMessage, *, from_chat=False):
         async with inspection_start_lock:

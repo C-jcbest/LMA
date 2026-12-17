@@ -41,7 +41,13 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         usage = {"input_tokens": 1, "output_tokens": 2, "total_tokens": 3}
         run.publish_message(AIMessageChunk(id="call", content="", usage_metadata=usage), {})
         run.publish_message(ToolMessage(content="ok", tool_call_id="n"), {})
-        run.close()
+        with self.assertLogs("uvicorn.lma.stream", level="INFO") as captured:
+            run.close(status="success", mode="quick")
+        log = captured.output[0]
+        self.assertIn("mode=quick status=success", log)
+        self.assertIn("first_text_ms=None", log)
+        self.assertRegex(log, r"first_tool_result_ms=\d+")
+        self.assertNotIn("compute", log)
         messages = []
         while (event := queue.get_nowait()) is not None:
             messages.append(json.loads(event["data"])[0])
@@ -58,7 +64,7 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
             for token in text:
                 run.publish_message(AIMessageChunk(id=identity, content=token), {})
         run.publish({"event": "error", "data": "{}"})
-        run.close()
+        run.close(status="error", mode="default")
         events = [queue.get_nowait() for _ in range(queue.qsize())]
         self.assertEqual(events[-2]["event"], "error")
         self.assertIsNone(events[-1])
