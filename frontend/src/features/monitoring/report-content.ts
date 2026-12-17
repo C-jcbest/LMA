@@ -89,9 +89,5 @@ export function exportReport(report: Investigation, question?: string) {
   }
   const title = '监测调查报告';
   const sections = ['# ' + title, question, report.markdown];
-  if (report.stations.length && report.body) {
-    sections.push('## 登记结论', ...report.stations.map((station) =>
-      station.station_name + ' · ' + station.status + '（' + station.begin_time + ' 至 ' + station.end_time + '）\n\n' + station.reason));
-  }
-  return { ...report, title, question, markdown: sections.filter(Boolean).join('\n\n'), summarized: false, sources: [] };
+  return { ...report, title, question, markdown: sections.filter(Boolean).join('\n\n'), summarized: false };
 }

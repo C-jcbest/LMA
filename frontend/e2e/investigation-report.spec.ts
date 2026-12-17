@@ -293,7 +293,9 @@ test('测点状态、复制导出及引用定位依据时间窗口', async ({ pa
   const pdf = await readFile((await download.path())!);
   expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
   expect(pdf.length).toBeGreaterThan(10000);
-  expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length).toBeGreaterThan(1);
+  const structure = pdf.toString('latin1');
+  expect(structure).toContain('/ToUnicode');
+  expect(structure).not.toContain('/Subtype /Image');
   await download.saveAs(test.info().outputPath('调查材料.pdf'));
   await expect(page.locator('.print-report')).toHaveCount(0);
 

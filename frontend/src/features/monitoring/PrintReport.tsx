@@ -11,7 +11,6 @@ import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
 import { mapContentOf } from './EvidenceCards';
 import {
-  evidenceDescription,
   type InvestigationStep,
   type StationEvidence,
 } from './investigation';
@@ -29,26 +28,26 @@ import {
 echarts.use([CustomChart, LineChart, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
 
 const PRINT_COLORS: ChartColors = {
-  text: 'hsl(240 10% 8%)',
-  mutedText: 'hsl(240 4% 42%)',
-  grid: 'hsl(240 6% 90%)',
-  surface: 'hsl(0 0% 100%)',
-  border: 'hsl(240 6% 85%)',
-  primary: 'hsl(240 10% 8%)',
-  north: 'hsl(212 86% 46%)',
-  east: 'hsl(168 72% 32%)',
-  up: 'hsl(22 86% 50%)',
-  rain: 'hsl(205 72% 62%)',
-  peer: 'hsl(240 4% 74%)',
-  gap: 'hsl(240 4% 50% / 0.14)',
+  text: '#17202b',
+  mutedText: '#506072',
+  grid: '#dce4eb',
+  surface: '#ffffff',
+  border: '#cbd8e1',
+  primary: '#182b3a',
+  north: '#1466d0',
+  east: '#028069',
+  up: '#df6119',
+  rain: '#399bd8',
+  peer: '#8999a6',
+  gap: '#e4e6eb',
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  需人工复核: 'hsl(2 72% 48%)',
-  持续关注: 'hsl(36 92% 46%)',
-  未见明显变化: 'hsl(152 60% 36%)',
+  需人工复核: '#b93b32',
+  持续关注: '#b26409',
+  未见明显变化: '#158059',
 };
-const UNKNOWN_COLOR = 'hsl(240 4% 66%)';
+const UNKNOWN_COLOR = '#89949e';
 
 const CHART_WIDTH = 680;
 const CHART_HEIGHT = 300;
@@ -91,6 +90,7 @@ const PrintSeriesChart: FC<{ station: StationEvidence | undefined; data: GnssArt
     const hasRainfall = rainfall.length > 0;
     chart.setOption({
       ...option,
+      animation: false,
       grid: hasRainfall
         ? [{ left: 48, right: 12, top: 40, bottom: 120 }, { left: 48, right: 12, height: 60, bottom: 28 }]
         : [{ left: 48, right: 12, top: 40, bottom: 28 }],
@@ -227,7 +227,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
   }, [onDone]);
 
   return (
-    <article ref={reportRef} className="print-report-body" data-summary={report.summarized || undefined}>
+    <article ref={reportRef} className="print-report-body">
       <header className="print-report-header">
         <h1>{report.title}</h1>
         {question && <p className="print-question">{question}</p>}
@@ -244,7 +244,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
                 <span className="print-dot" style={{ background: STATUS_COLORS[item.status] ?? UNKNOWN_COLOR }} />
                 <b>{item.station_name}</b>　{item.status}
                 {item.begin_time && item.end_time && <span className="print-muted">　{item.begin_time.slice(0, 16)} 至 {item.end_time.slice(0, 16)}</span>}
-                <p>{item.reason}</p>
+                {!body && <p>{item.reason}</p>}
               </li>
             ))}
           </ul>
@@ -284,13 +284,9 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
 
       {cited.length > 0 && (
         <section className="print-report-evidence" data-keep-together>
-          <h2>依据说明</h2>
+          <h2>依据与限制</h2>
           <ol>
-            {cited.map(({ number, step }) => (
-              <li key={step.toolCallId}>
-                {report.summarized ? report.sources[number - 1] : '[' + number + ']　' + evidenceDescription(step)}
-              </li>
-            ))}
+            {report.sources.map((description) => <li key={description}>{description}</li>)}
           </ol>
         </section>
       )}

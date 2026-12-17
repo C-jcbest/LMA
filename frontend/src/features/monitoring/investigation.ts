@@ -411,7 +411,7 @@ function evidenceTime(time: string) {
   return Number.isFinite(millis) ? chartClock(millis) : time;
 }
 
-export function evidenceDescription(step: InvestigationStep | undefined): string {
+function evidenceDescription(step: InvestigationStep, numbers: ReadonlyMap<string, number>): string {
   const envelope = step?.envelope;
   if (!envelope || !hasRetainedEvidence(step)) {
     return '原始依据未随本次结果提供';
@@ -461,7 +461,10 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
       break;
     case 'computation':
       details.push(`计算：${envelope.data.description}`);
-      details.push(...envelope.data.inputs.map((input) => `输入：${input.description}`));
+      for (const input of envelope.data.inputs) {
+        const source = numbers.get(input.evidence_id);
+        details.push(source ? '使用 [' + source + ']' : '输入：' + input.description);
+      }
       break;
     default:
       details.push(step?.detail ?? step?.label ?? '已保存的查询结果');
@@ -476,7 +479,7 @@ export function evidenceDescription(step: InvestigationStep | undefined): string
       details.push(source.url);
     }
   }
-  if (envelope.observedAt) {
+  if (envelope.observedAt && envelope.kind !== 'site_environment') {
     details.push('获取于 ' + evidenceTime(envelope.observedAt));
   }
   details.push(...(envelope.limitations ?? []));
@@ -589,12 +592,19 @@ export function investigationReport(parts: readonly PartState[], history: readon
   } else if (conclusions) {
     sections.push(conclusionsToMarkdown(conclusions));
   }
-  if (cited.length) {
-    const descriptions = cited.map(({ number, step }) => '[' + number + '] ' + evidenceDescription(step));
-    sections.push('## 依据\n\n' + descriptions.join('\n\n'));
+  const sourceGroups = new Map<string, number[]>();
+  for (const { number, step } of cited) {
+    const description = evidenceDescription(step, numbers);
+    const group = sourceGroups.get(description) ?? [];
+    group.push(number);
+    sourceGroups.set(description, group);
+  }
+  const sourcesText = Array.from(sourceGroups, ([description, refs]) => '[' + refs.join('、') + '] ' + description);
+  if (sourcesText.length) {
+    sections.push('## 依据与限制\n\n' + sourcesText.map((text) => '- ' + text).join('\n'));
   }
   const evidenceStations = collectStations([...numbers.keys()].map((id) => sources.get(id)!));
-  return { body, cited, stations, evidenceStations, hasMissingEvidence: ids.size !== cited.length, markdown: sections.join('\n\n') };
+  return { body, cited, stations, evidenceStations, sources: sourcesText, hasMissingEvidence: ids.size !== cited.length, markdown: sections.join('\n\n') };
 }
 
 export function answerToMarkdown(parts: readonly PartState[]): string {
