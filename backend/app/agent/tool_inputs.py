@@ -1,6 +1,6 @@
 """工具参数在 Pydantic schema 层校验，不访问数据源。"""
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 
 from langchain_core.tools import InjectedToolCallId
@@ -77,13 +77,22 @@ class FindStationsInput(ToolInput):
     station_status: Literal["正常", "离线", "告警", "故障"] | None = None
 
 
-class DisplacementInput(TimeWindowInput):
+class DisplacementInput(StationInput):
+    end_time: str = Field(description="截止时间，Asia/Shanghai，YYYY-MM-DD HH:mm:ss")
+    begin_time: str | None = Field(
+        default=None, description="明确指定起始时间时填写 YYYY-MM-DD HH:mm:ss。按最近 N 个采样日查询时省略此项。",
+    )
+    # 在校验时解析为起始时间，不把相对天数继续传给只处理绝对窗口的查询函数。
+    sample_days: int | None = Field(
+        default=None, ge=1, le=MAX_WINDOW_DAYS["daily"], exclude=True,
+        description="daily 近 N 天直接传 N，系统按截止时刻和采样时刻计算起点。与 begin_time 二选一。",
+    )
     sampling: Literal["hourly", "daily"] = Field(
         default="hourly",
         description=(
             "hourly 为小时数据，单次最多 366 天；daily 为每日固定时刻（默认 15:00），单次最多约 10 年，适合长期趋势。"
-            "用户指定每天几点时，所有对比窗口都用 daily 和相同的 sample_times；以截止日为末日的 N 个采样日，"
-            "首日是末日往前 N−1 天。未指定采样而判断现状时，需覆盖各站截止时刻附近的小时观测，"
+            "用户指定每天几点时，所有对比窗口都用 daily 和相同的 sample_times，近 N 天用 sample_days。"
+            "未指定采样而判断现状时，需覆盖各站截止时刻附近的小时观测，"
             "可与长期趋势并行查询。未覆盖时说明最后实测时间和判断边界。"
         ),
     )
@@ -109,7 +118,32 @@ class DisplacementInput(TimeWindowInput):
         return None if value is None else _business_time(value)
 
     @model_validator(mode="after")
-    def split_inside_window(self):
+    def resolve_window(self):
+        _business_time(self.end_time)
+        if (self.begin_time is None) == (self.sample_days is None):
+            raise ValueError("begin_time 与 sample_days 必须且只能指定一项")
+        if self.sample_days is not None:
+            if self.sampling != "daily":
+                raise ValueError("sample_days 只用于 daily 采样")
+            end = datetime.strptime(self.end_time, TIME_FORMAT)
+            # 截止时刻尚未到当天首个采样时刻时，从前一采样日算起。缺测不会延长窗口。
+            first_sample = self.sample_times[0] if self.sample_times else "15:00"
+            last_day = end.date()
+            try:
+                if end.strftime("%H:%M") < first_sample:
+                    last_day -= timedelta(days=1)
+                first_day = last_day - timedelta(days=self.sample_days - 1)
+                start = datetime.combine(first_day, datetime.min.time())
+                # 单日查询恰好截止于零点时，仍需为零点观测保留非空查询区间。
+                if start == end:
+                    start -= timedelta(seconds=1)
+            except OverflowError:
+                raise ValueError("采样窗口超出日期范围") from None
+            self.begin_time = start.strftime(TIME_FORMAT)
+        else:
+            _business_time(self.begin_time)
+        if self.begin_time >= self.end_time:
+            raise ValueError("开始时间必须早于结束时间")
         if self.split_time and not self.begin_time < self.split_time < self.end_time:
             raise ValueError("split_time 必须在窗口内部")
         if self.sample_times and self.sampling != "daily":

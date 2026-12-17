@@ -198,6 +198,19 @@ async def displacement(platform, call_id='call', session_id=None, **args):
 
 
 class DisplacementToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_daily_window_uses_calendar_days_without_filling_missing_days(self):
+        end = NOW.replace(hour=15, minute=0, second=0)
+        daily = [point(end - timedelta(days=i), 100 - i * .001) for i in range(95) if i != 3]
+        platform = FakePlatform([STATION_A], {STATION_A.station_uuid: daily})
+        for days, cutoff, first_offset in [(7, end, 6), (90, end, 89), (7, end - timedelta(minutes=1), 7)]:
+            result = await displacement(
+                platform, station_name_or_uuid=STATION_A.station_uuid, sampling='daily',
+                sample_days=days, end_time=cutoff.strftime('%Y-%m-%d %H:%M:%S'), sample_times=['15:00'],
+            )
+            points = result.artifact['data']['points']
+            self.assertEqual(len(points), days - 1)
+            self.assertEqual(points[0]['time'], (end - timedelta(days=first_offset)).strftime('%Y-%m-%d %H:%M:%S'))
+
     async def test_daily_long_history_uses_fixed_sample_time(self):
         daily = [point(NOW.replace(hour=15) - timedelta(days=i), 100 - i * .001) for i in range(90)]
         platform = FakePlatform([STATION_A], {STATION_A.station_uuid: daily})
