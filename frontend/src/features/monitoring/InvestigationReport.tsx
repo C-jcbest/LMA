@@ -154,6 +154,7 @@ export const AnswerActions: FC = () => {
       >
         {report ? <Loader2Icon className="animate-spin" /> : <FileTextIcon />}
       </TooltipIconButton>
+      {report && <span role="status" className="text-xs text-muted-foreground">正在生成 PDF…</span>}
       {exportFailed && <span role="alert" className="text-xs text-destructive">PDF 未能导出，请重试</span>}
       {report && <PrintReport report={report} onDone={finishPrinting} />}
     </>

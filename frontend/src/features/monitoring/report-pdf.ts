@@ -1,4 +1,3 @@
-import pdfMake from 'pdfmake/build/pdfmake';
 import type { Content, ContentText, TDocumentDefinitions } from 'pdfmake/interfaces';
 import mathUrl from '@fontsource/noto-sans-math/files/noto-sans-math-latin-400-normal.woff?url';
 import regularUrl from '@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff?url';
@@ -11,7 +10,7 @@ const RULE = '#d4dee3';
 const WIDTH = 497;
 const FONT = 'NotoSansSC';
 
-let fontsReady: Promise<void> | undefined;
+let renderer: ReturnType<typeof loadRenderer> | undefined;
 
 async function readFont(url: string) {
   const response = await fetch(url);
@@ -24,14 +23,20 @@ async function readFont(url: string) {
   return btoa(text);
 }
 
-async function loadFonts() {
-  const [regular, bold, math] = await Promise.all([readFont(regularUrl), readFont(boldUrl), readFont(mathUrl)]);
+async function loadRenderer() {
+  const [{ default: pdfMake }, regular, bold, math] = await Promise.all([
+    import('pdfmake/build/pdfmake'),
+    readFont(regularUrl),
+    readFont(boldUrl),
+    readFont(mathUrl),
+  ]);
   pdfMake.setUrlAccessPolicy(() => false);
   pdfMake.addVirtualFileSystem({ 'regular.woff': regular, 'bold.woff': bold, 'math.woff': math });
   pdfMake.addFonts({
     MathSymbols: { normal: 'math.woff', bold: 'math.woff', italics: 'math.woff', bolditalics: 'math.woff' },
     [FONT]: { normal: 'regular.woff', bold: 'bold.woff', italics: 'regular.woff', bolditalics: 'bold.woff' },
   });
+  return pdfMake;
 }
 
 // 简体中文字库不含方向箭头、希腊字母和部分运算符。
@@ -173,11 +178,11 @@ function blocks(parent: Element): Content[] {
 }
 
 export async function renderReport(report: HTMLElement) {
-  fontsReady ??= loadFonts().catch((error) => {
-    fontsReady = undefined;
+  renderer ??= loadRenderer().catch((error) => {
+    renderer = undefined;
     throw error;
   });
-  await fontsReady;
+  const pdfMake = await renderer;
   const title = report.querySelector('h1')!.textContent!;
   const document: TDocumentDefinitions = {
     info: { title, creator: 'LMA' },

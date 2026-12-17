@@ -1,6 +1,7 @@
+import { renderReport } from './report-pdf';
+
 // PDF 排版引擎和中文字体仅在导出时加载。
 export async function downloadReport(report: HTMLElement, signal: AbortSignal, filename = '调查材料.pdf') {
-  const { renderReport } = await import('./report-pdf');
   if (signal.aborted) return;
   const pdf = await renderReport(report);
   if (signal.aborted) return;
