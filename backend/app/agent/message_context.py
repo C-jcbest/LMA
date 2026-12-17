@@ -131,6 +131,9 @@ _UNSUPPORTED_CLAIM = re.compile(
 
 def guard_answer(message: AIMessage, history):
     """只拦截可明确识别的越权断言；依据编号须在当前分支唯一。"""
+    # 工具关闭时，供应商偶尔会把内部调用协议写进正文。交给空回复重试，不能当作已交付的回答。
+    if message.text.lstrip().startswith("<｜｜DSML｜｜"):
+        return message.model_copy(update={"content": "", "tool_calls": [], "invalid_tool_calls": []})
     if _UNSUPPORTED_CLAIM.search(message.text):
         return message.model_copy(update={
             "content": "当前证据不足以作出该判断。请依据有效观测重新核查。",

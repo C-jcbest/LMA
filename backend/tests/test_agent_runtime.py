@@ -54,6 +54,25 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("测点有 3 条有效观测", quick.inputs[-1][-1].text)
         self.assertIn("已取得 3 条观测", [message.text for message in normal.inputs[-1]])
 
+    async def test_long_quick_turn_keeps_tool_pairs_when_default_model_continues(self):
+        @tool
+        def station() -> str:
+            """读取测点事实。"""
+            return "有效观测"
+
+        quick = ScriptedModel(script=[call("a"), call("b"), call("c")])
+        normal = ScriptedModel(script=[call("d"), AIMessage(content="四次查询均有观测")])
+        agent = graph.create_lma_agent(normal, quick_model=quick, agent_tools=[station])
+        result = await agent.ainvoke({"messages": [HumanMessage(content="调查多站")], "quick_mode": True})
+        self.assertEqual(result["messages"][-1].text, "四次查询均有观测")
+        self.assertEqual(sum(isinstance(item, HumanMessage) for item in result["messages"]), 1)
+        for index, messages in enumerate(normal.inputs):
+            users = [i for i, item in enumerate(messages) if isinstance(item, HumanMessage)]
+            self.assertEqual(len(users), 2)
+            self.assertEqual(messages[users[-1] - 1].tool_call_id, "c")
+            expected = ["a", "b", "c", "d"][:3 + index]
+            self.assertEqual([item.tool_call_id for item in messages if isinstance(item, ToolMessage)], expected)
+
     async def test_malformed_tool_arguments_are_corrected_without_executing_or_losing_evidence(self):
         invocations = []
 
@@ -79,6 +98,16 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(model.inputs[-1][-1].invalid_tool_calls)
         self.assertNotIn('tool_calls', model.inputs[-1][-1].additional_kwargs)
         self.assertIn('该部分调用未执行', model.inputs[-1][-1].text)
+
+    async def test_internal_call_markup_is_not_an_answer_or_an_executable_call(self):
+        model = ScriptedModel(script=[
+            AIMessage(content="\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"compute\">"),
+            AIMessage(content="缺少数据，暂时无法计算"),
+        ])
+        agent = graph.create_lma_agent(model, agent_tools=[])
+        result = await agent.ainvoke({"messages": [HumanMessage(content="按周比较")]})
+        answers = [item.text for item in result["messages"] if isinstance(item, AIMessage)]
+        self.assertEqual(answers, ["缺少数据，暂时无法计算"])
 
     async def test_empty_model_output_is_retried_then_fails_explicitly_at_budget(self):
         model = ScriptedModel(script=[AIMessage(id='empty', content=''), AIMessage(content='数据缺测，不能判断')])

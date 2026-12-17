@@ -70,10 +70,11 @@ def check_deterministic_results(messages):
     """验证程序可确定的数值事实；自然语言解释仍需逐项业务审阅。"""
     failures = []
     checked_metrics = 0
-    final_answers = [message for message in messages
-                     if message.type == 'ai' and message.text.strip()]
-    if not final_answers:
+    answer = next((message for message in reversed(messages) if message.type == 'ai'), None)
+    if answer is None or not answer.text.strip():
         failures.append('本轮没有交付可读回答')
+    elif '<｜｜DSML｜｜' in answer.text:
+        failures.append('最终回答包含模型内部调用标记')
     for message in messages:
         artifact = getattr(message, 'artifact', None)
         if not isinstance(artifact, dict) or artifact.get('kind') != 'gnss_series' or artifact.get('status') == 'error':
@@ -112,7 +113,7 @@ def check_deterministic_results(messages):
             'scope': '仅验证数值特征与原始点集一致；结论措辞与推断需人工审阅'}
 
 
-async def run_scenarios(model, database_uri, *, scenario_ids=None, destination=None):
+async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=None, destination=None):
     if not database_uri.endswith("/lma_test"):
         raise ValueError("评测只允许独立lma_test数据库")
     scenarios = json.loads(Path(__file__).with_name("investigation_scenarios.json").read_text(encoding="utf-8-sig"))
@@ -140,11 +141,14 @@ async def run_scenarios(model, database_uri, *, scenario_ids=None, destination=N
             error = None
             try:
                 async with monitoring_scope(session_id, client_factory=lambda: fixture):
-                    agent = create_lma_agent(model, agent_tools=_EVALUATION_TOOLS, checkpointer=saver, storage=storage)
+                    agent = create_lma_agent(
+                        model, quick_model=quick_model, agent_tools=_EVALUATION_TOOLS,
+                        checkpointer=saver, storage=storage,
+                    )
                     observed_calls = set()
                     async with asyncio.timeout(360):
                         async for values in agent.astream(
-                            {"messages": [HumanMessage(content=scenario["question"])]},
+                            {"messages": [HumanMessage(content=scenario["question"])], "quick_mode": quick_model is not None},
                             {"configurable": {"thread_id": session_id}}, stream_mode="values", durability='sync',
                         ):
                             final = values
@@ -158,7 +162,7 @@ async def run_scenarios(model, database_uri, *, scenario_ids=None, destination=N
             finally:
                 try:
                     results.append({
-                        **scenario, "data_source": "合成监测平台",
+                        **scenario, "data_source": "合成监测平台", "quick_mode": quick_model is not None,
                         'version': version, 'elapsed_seconds': round(time.monotonic() - started, 2), 'execution_error': error,
                         "messages": [message.model_dump(mode="json") for message in final.get("messages", [])],
                         "requests": fixture.requests,
@@ -178,6 +182,7 @@ async def run_scenarios(model, database_uri, *, scenario_ids=None, destination=N
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--scenario', action='append', help='仅运行指定场景，可重复；默认运行全部')
+    parser.add_argument('--quick', action='store_true', help='按线上快速模式评测，保留默认模型的继续分析能力')
     parser.add_argument('--output', type=Path, help='保存本次结果的独立路径，避免覆盖已有评测证据')
     args = parser.parse_args()
     if os.environ.get("LMA_RUN_MODEL_EVAL") != "1":
@@ -186,7 +191,10 @@ async def main():
     if not database_uri.endswith("/lma_test"):
         raise SystemExit("评测只允许独立LMA_TEST_DATABASE_URI，数据库名必须为lma_test")
     destination = args.output or Path("evaluations/results") / f"model-evaluation-{time.time_ns()}.json"
-    await run_scenarios(_get_llm(), database_uri, scenario_ids=args.scenario, destination=destination)
+    await run_scenarios(
+        _get_llm(), database_uri, quick_model=_get_llm(thinking=False) if args.quick else None,
+        scenario_ids=args.scenario, destination=destination,
+    )
     print(f"结果已保存到{destination.resolve()}，尚待业务评审")
 
 

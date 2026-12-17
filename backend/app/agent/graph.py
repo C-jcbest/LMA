@@ -19,7 +19,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
 )
-from langchain_core.messages import HumanMessage, RemoveMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 
 from app.beidou.client import BeidouApiError
 from app.agent.tool_protocol import ToolFailure, ToolInputError, raise_tool_validation_error
@@ -105,6 +105,23 @@ def _get_llm(*, thinking: bool | None = None):
     )
 
 
+_QUICK_MODEL_CALLS = 3
+
+
+def _continue_with_reasoning(messages: list) -> None:
+    """思考模型不能接续缺少推理历史的工具轮。仅在请求中，给完整工具结果之后加上轮次边界。"""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, HumanMessage):
+            return
+        if isinstance(message, AIMessage) and message.additional_kwargs.get("lma_quick"):
+            boundary = index + 1
+            while boundary < len(messages) and isinstance(messages[boundary], ToolMessage):
+                boundary += 1
+            messages.insert(boundary, HumanMessage(content="继续完成刚才的问题，沿用已取得的证据，已有结果无需重复查询。"))
+            return
+
+
 class LmaMiddleware(AgentMiddleware):
     state_schema = AgentState
 
@@ -146,13 +163,18 @@ class LmaMiddleware(AgentMiddleware):
         return None
 
     async def awrap_model_call(self, request, handler):
-        if request.state.get("quick_mode") and self.quick_model is not None:
-            request = request.override(model=self.quick_model)
+        completed_model_calls = request.state.get("run_model_call_count", 0)
+        # 一般查数在发现测点、读取数据后即可作答，继续调查时让默认模型沿用已有证据。
         projected = model_messages(request.messages)
+        quick_mode = request.state.get("quick_mode") and self.quick_model is not None
+        use_quick_model = quick_mode and completed_model_calls < _QUICK_MODEL_CALLS
+        if use_quick_model:
+            request = request.override(model=self.quick_model)
+        elif quick_mode:
+            _continue_with_reasoning(projected)
         if request.state.get("correction_pending"):
             projected.append(HumanMessage(content="请更正越权判断，只报告可核查的观测和数据限制，不发预警或指令。"))
         request = request.override(messages=projected)
-        completed_model_calls = request.state.get("run_model_call_count", 0)
         if completed_model_calls >= self.model_run_limit - 1:
             final_system_message = SystemMessage(
                 content=f"{request.system_message.content}{_FINAL_MODEL_CALL_NOTICE}"
@@ -167,6 +189,8 @@ class LmaMiddleware(AgentMiddleware):
                     **message.additional_kwargs,
                     "created_at": business_now().isoformat(timespec="seconds"),
                 }
+                if use_quick_model:
+                    metadata["lma_quick"] = True
                 if completed_model_calls >= self.model_run_limit - 1:
                     metadata['lma_budget_exhausted'] = True
                 message = message.model_copy(update={"id": message.id or str(uuid4()), "additional_kwargs": metadata})

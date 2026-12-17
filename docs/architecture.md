@@ -8,7 +8,7 @@
 - 访问保护在应用内：[auth.py](../backend/app/server/auth.py) 以全局依赖校验签名 Cookie（不用 HTTP middleware，避免包裹 SSE 与取消），`/health` 与 `/auth/*` 公开；未配置 `AUTH_PASSWORD` 时不启用，仅限本地开发与测试。前端任一接口 401 时回到登录页。
 - 主 Agent 是官方 `create_agent` 的工具循环，工厂为 [graph.py](../backend/app/agent/graph.py) 的 `create_lma_agent`。同一会话只允许一个 Run，重复提交返回 409；跨会话不限 Run 数量，受连接池、内存和供应商配额约束。
 - 每个 Run 在服务端后台任务中执行，与 HTTP 连接解耦：`POST /sessions/{id}/runs` 的 SSE 只是订阅者，浏览器刷新、关闭或网络中断不会停止调查，只有取消接口和服务关闭会停止。`GET /sessions/{id}/runs/active` 让重新打开的页面接回进行中的调查：先补发最近一次图状态及其后的消息事件，再实时转发；没有进行中的调查返回 204。前端载入会话时若 `latest_run` 仍在运行，即以空消息的 runConfig 标记走这条接回路径。
-- 普通调查每次提交均传入本轮的 quick_mode，默认关闭。开启时中间件在同一个图中切换为关闭思考的同款主模型，工具、历史、摘要、预算与校验共用。恢复中断步骤沿用 checkpoint 中的设置。
+- 普通调查每次提交均传入本轮的 quick_mode，默认关闭。开启后前三次模型调用使用关闭思考的同款主模型，后续调用恢复默认模型。只在模型输入中于末次快速回复的完整工具结果之后标记新推理轮次，避免供应商要求补回不存在的推理内容。该提示不写入对话。工具、历史、摘要、预算与校验共用。恢复中断步骤沿用 checkpoint 中的设置。
 - 调查与巡检 SSE 跳过无公开增量的推理片段，每条正文和工具参数的首片立即发送，后续同一消息的碎片最多合并 40 ms。状态快照、工具结果、终止及错误事件前先送出余量，保持重连顺序。
 - 前端 React + assistant-ui 官方 Runtime，经 useLangGraphRuntime 接入 SSE。页面为今日、会话（新调查）、测点列表、测点页和记录，页面状态只存于地址栏（`page`、`station`），与 Runtime 的 `threadId` 各自维护。
 
