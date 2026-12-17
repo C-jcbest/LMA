@@ -105,6 +105,61 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   );
 };
 
+type ComponentAxis = typeof METRIC_AXES[number]['axis'];
+
+function AxisOverview({ data, axis, select }: {
+  data: GnssArtifactData;
+  axis?: ComponentAxis;
+  select: (axis?: ComponentAxis) => void;
+}) {
+  const values = useMemo(() => displacementOf(data), [data]);
+  const colors = useChartColors();
+  const strokes = { n: colors.north, e: colors.east, u: colors.up };
+  return (
+    <div>
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <span>窗口净变化（mm）</span>
+        <button type="button" className="rounded px-2 py-1 hover:bg-muted aria-pressed:text-foreground"
+          aria-pressed={!axis} onClick={() => select()}>三向叠加</button>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {METRIC_AXES.map(({ axis: key, label }) => {
+          const change = data.summary[key].change;
+          const trend = values.map((point) => point[key]);
+          const valid = trend.filter((v): v is number => v !== null);
+          const low = Math.min(...valid);
+          const span = Math.max(...valid) - low || 1;
+          const path = trend.map((value, index) => {
+            if (value === null) return '';
+            const start = !index || trend[index - 1] === null;
+            return (start ? 'M' : 'L') + (index * 120 / (trend.length - 1 || 1)).toFixed(1)
+              + ',' + (27 - 24 * (value - low) / span).toFixed(1);
+          }).join(' ');
+          return (
+            <button key={key} type="button" aria-pressed={axis === key} disabled={!valid.length}
+              onClick={() => select(axis === key ? undefined : key)}
+              className="min-w-0 border-b-2 py-2 text-start transition-colors hover:bg-muted/50"
+              style={{ borderColor: axis === key ? strokes[key] : 'transparent' }}>
+              <span className="block text-sm text-muted-foreground">{label}</span>
+              <span className="block text-xl font-medium tabular-nums" style={{ color: axis === key ? strokes[key] : undefined }}>
+                {formatMillimeters(change == null ? null : change * MILLIMETERS_PER_METER)}
+              </span>
+              {data.summary.gaps.length === 0 && valid.length > 1 && (
+                <svg viewBox="0 0 120 30" className="mt-2 h-7 w-full" preserveAspectRatio="none" aria-hidden>
+                  <path d={path} stroke={strokes[key]} strokeWidth="1.5" fill="none" vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {typeof data.quality?.coordinate_note === 'string' && (
+        <p className="mt-2 text-sm text-muted-foreground">{data.quality.coordinate_note}</p>
+      )}
+    </div>
+  );
+}
+
 interface TimelineViewProps {
   station: StationEvidence;
   seriesList: readonly GnssArtifactData[];
@@ -120,7 +175,10 @@ const uniqueSeriesOptions = (seriesList: readonly GnssArtifactData[]) => {
   const groups = new Map<string, number[]>();
   seriesList.forEach((item, index) => {
     const { station_uuid, begin_time, end_time, sampling, reference, points, quality } = item;
-    const key = JSON.stringify([station_uuid, begin_time, end_time, sampling, reference, points, quality]);
+    // 相同观测可在不同时刻重查。保留影响解读的质量和缺测差异。
+    const displayQuality = { ...quality };
+    delete displayQuality.evaluated_until;
+    const key = JSON.stringify([station_uuid, begin_time, end_time, sampling, reference, points, item.summary, displayQuality]);
     const group = groups.get(key);
     if (group) {
       group.push(index);
@@ -152,6 +210,7 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
   const { attachAskTarget, isSplit, composerInputRef, closeInspector } = useStationInspector();
   const isThreadRunning = useAuiState((state) => state.thread.isRunning);
   const chartColors = useChartColors();
+  const [axis, setAxis] = useState<ComponentAxis>();
   const [mode, setMode] = useState<TimelineMode>(viewState.mode ?? 'components');
   const [range, setRange] = useState<ChartRange | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
@@ -164,9 +223,11 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
   );
   const rainfall = useMemo(() => dailyRainfallWithin(station.weather.map((item) => item.data), data.begin_time, data.end_time), [station.weather, data]);
   const option = useMemo(() => buildTimelineOption(
-      { data, rainfall, peers: peerSeries, mode: peerSeries.length > 0 ? mode : 'components' },
+      { data, rainfall, peers: peerSeries, axis, mode: peerSeries.length > 0 ? mode : 'components' },
       chartColors,
-  ), [rainfall, data, peerSeries, mode, chartColors]);
+  ), [rainfall, data, peerSeries, mode, chartColors, axis]);
+
+  const viewId = [toolCallId, mode, axis ?? 'all'].join(':');
 
   const askAbout = (target: ChartRange | ChartSelection) => {
     const source = station.series.find((item) => item.toolCallId === toolCallId)!;
@@ -209,13 +270,15 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
         )}
       </div>
 
-      <WindowMetrics data={data} />
+      {(mode === 'components' || peerSeries.length === 0) && (
+        <AxisOverview data={data} axis={axis} select={setAxis} />
+      )}
 
       <div>
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p className="min-w-0 text-sm text-muted-foreground tabular-nums">
             {range && `${formatChartTime(range.start)} 至 ${formatChartTime(range.end)}`}
-            {!range && displacementBasis(data) !== 'fixed' && displacementBasisLabel(data)}
+            {!range && displacementBasisLabel(data)}
           </p>
           {range && (
             <div className="ms-auto flex shrink-0 items-center gap-1">
@@ -231,7 +294,7 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
         <ErrorBoundary fallbackTitle="时间轴渲染异常">
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             <TimelineChart
-              viewKey={`${station.id}:${toolCallId}:${mode}`}
+              viewKey={viewId}
               option={option}
               label={`${station.name} ${seriesLabel(data)} 位移时间轴`}
               resetSignal={resetSignal}
@@ -239,8 +302,8 @@ const TimelineView: FC<TimelineViewProps> = ({ station, seriesList, selectedInde
               onAsk={askAbout}
               askDisabled={isThreadRunning}
               hasRainfall={rainfall.length > 0}
-              initialState={viewState.charts.get(`${toolCallId}:${mode}`)}
-              onStateChange={(state) => viewState.charts.set(`${toolCallId}:${mode}`, state)}
+              initialState={viewState.charts.get(viewId)}
+              onStateChange={(state) => viewState.charts.set(viewId, state)}
             />
           </Suspense>
         </ErrorBoundary>
@@ -335,7 +398,7 @@ const InspectorBody: FC<InspectorBodyProps> = ({
   onSelectStation,
   onClose,
 }) => {
-  const { viewStates, canExpand, isFullscreen, toggleFullscreen } = useStationInspector();
+  const { viewStates, selection, openStation, canExpand, isFullscreen, toggleFullscreen } = useStationInspector();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const saved = useMemo(() => {
     let state = viewStates.current.get(viewKey);
@@ -350,17 +413,12 @@ const InspectorBody: FC<InspectorBodyProps> = ({
     [station.series],
   );
   const seriesList = useMemo(() => sortedSeries.map((item) => item.data), [sortedSeries]);
-  // 新的引用才改变焦点。流式结果会重新排序，用户选择始终绑定来源而非数组位置。
-  const [choice, choose] = useState(() => ({
-    version: selectionVersion, id: saved.selectedToolCallId ?? focusToolCallId,
-  }));
-  const targetId = choice.version === selectionVersion ? choice.id : focusToolCallId ?? saved.selectedToolCallId;
+  // 新工具返回后列表会重新排序，窗口和正文引用都以来源标识定位。
+  const targetId = focusToolCallId ?? saved.selectedToolCallId;
   const selectedIndex = Math.max(0, sortedSeries.findIndex((item) => item.toolCallId === targetId));
   const current = sortedSeries[selectedIndex];
   const setSelectedIndex = (index: number) => {
-    const id = sortedSeries[index]!.toolCallId;
-    saved.selectedToolCallId = id;
-    choose({ version: selectionVersion, id });
+    openStation({ messageId: selection!.messageId, stationId: station.id, toolCallId: sortedSeries[index]!.toolCallId });
   };
 
   const peers = useMemo(

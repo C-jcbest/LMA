@@ -15,7 +15,7 @@ import {
   useAMap,
   type MapLayerSelection,
 } from '../basemap';
-import { appendDownslopeFan, createMapMarker, directionText, placeMapMarkerLabels } from '../map-markers';
+import { createMapMarker, directionText, placeMapMarkerLabels } from '../map-markers';
 import { validCoordinates, type Coordinates } from '../coordinates';
 
 const formatGeology = (geology: SiteEnvironmentArtifactData['geology']) => {
@@ -110,9 +110,6 @@ export function SiteEnvironmentCard({ environment }: { environment: SiteEnvironm
       if (!isCenter && station.station_type !== '基准站') {
         element.classList.add('evidence-map-marker--context');
       }
-      if (isCenter && downslopeAzimuth !== null) {
-        appendDownslopeFan(element, downslopeAzimuth);
-      }
       const position = amapPosition(station);
       const marker = new sdk.Marker({ position, content: element, anchor: 'center' });
       element.addEventListener('click', (event) => {
@@ -147,7 +144,7 @@ export function SiteEnvironmentCard({ environment }: { environment: SiteEnvironm
       allMarkersRef.current = [];
       layersRef.current = null;
     };
-  }, [sdk, center, stations, downslopeAzimuth]);
+  }, [sdk, center, stations]);
 
   useEffect(() => {
     layersRef.current?.select(layerSelection);
@@ -216,9 +213,6 @@ export function SiteEnvironmentCard({ environment }: { environment: SiteEnvironm
         </div>
         {isCompact && <MapStationSheet docked info={sheetInfo} onClose={() => setSelectedIndex(null)} />}
       </div>
-      {downslopeAzimuth !== null && (
-        <p className="text-xs text-muted-foreground">虚线扇形为当前测点下坡方向（约 90 m 地形平均坡面，不代替现场勘查主滑方向）。</p>
-      )}
       {amap.status === 'error' && <p role="status" className="text-sm text-muted-foreground">{amap.message}</p>}
       {invalidNames.length > 0 && <p className="text-sm text-muted-foreground">以下测点坐标缺失或超出经纬度范围，未绘制：{invalidNames.join('、')}。</p>}
       {mapError && <p role="status" className="text-sm text-muted-foreground">{mapError}</p>}

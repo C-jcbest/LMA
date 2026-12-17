@@ -101,9 +101,7 @@ export function StationInspectorProvider({ children, canSplit = true }: { childr
 
   const openEvidence = useCallback((next: EvidenceSelection) => {
     const sameSource = selection?.messageId === next.messageId && selection.toolCallId === next.toolCallId;
-    const saved = next.stationId ? viewStates.current.get(next.messageId + ':' + next.stationId) : undefined;
-    const changedWindow = saved?.selectedToolCallId && saved.selectedToolCallId !== next.toolCallId;
-    if (sameSource && !changedWindow && !isClosing) {
+    if (sameSource && !isClosing) {
       closeInspector();
       return;
     }

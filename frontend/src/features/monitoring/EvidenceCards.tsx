@@ -29,8 +29,7 @@ import {
   buildTimelineOption,
   dailyRainfallWithin,
   displacementBasis,
-  horizontalTrack,
-  latestHorizontal,
+  horizontalChange,
   seriesDuration,
   seriesLabel,
   seriesTitle,
@@ -53,16 +52,6 @@ const STATUS_COLOR_TOKENS: Record<string, string> = {
   需人工复核: '--status-critical',
   持续关注: '--status-attention',
   未见明显变化: '--status-normal',
-};
-
-const downslopeAzimuthOf = (station: StationEvidence) => {
-  for (const site of [...station.site].reverse()) {
-    const aspect = site.data.terrain?.aspect_degrees;
-    if (site.data.center_station.station_uuid === station.uuid && typeof aspect === 'number' && Number.isFinite(aspect)) {
-      return aspect;
-    }
-  }
-  return null;
 };
 
 const referenceStationsOf = (stations: readonly StationEvidence[]): ReferenceStation[] => {
@@ -105,7 +94,7 @@ export const mapContentOf = (
   }
   const mapStations = located.map((station) => {
     const longest = [...station.series].sort((a, b) => seriesDuration(b.data) - seriesDuration(a.data))[0];
-    const horizontal = longest ? latestHorizontal(longest.data) : null;
+    const horizontal = longest ? horizontalChange(longest.data) : null;
     const conclusion = conclusionsByStation.get(station.id);
     return {
       id: station.id,
@@ -115,9 +104,7 @@ export const mapContentOf = (
       longitude: station.coordinates!.longitude,
       northMillimeters: horizontal?.north ?? null,
       eastMillimeters: horizontal?.east ?? null,
-      cumulative: longest ? displacementBasis(longest.data) === 'fixed' : false,
-      downslopeAzimuth: downslopeAzimuthOf(station),
-      track: longest && station.stationType !== '基准站' ? horizontalTrack(longest.data) : [],
+      period: horizontal?.period,
       status: conclusion?.status ?? null,
       reason: conclusion?.reason ?? null,
       colorToken: (conclusion && STATUS_COLOR_TOKENS[conclusion.status]) || '--status-unknown',
@@ -363,13 +350,14 @@ const StepCard: FC<{
           title={`${envelope.data.location.station_name ?? ''} 同期天气`.trim()}
           meta={formatDateRange(envelope.data.query.history_start_date, envelope.data.query.history_end_date)}
           onOpen={onOpen}
+          defaultExpanded={defaultExpanded}
         >
           <WeatherEvidence evidence={envelope} />
         </CardShell>
       );
     case 'site_environment':
       return (
-        <CardShell title={`${envelope.data.center_station.station_name} 场地环境`} onOpen={onOpen}>
+        <CardShell title={`${envelope.data.center_station.station_name} 场地环境`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
           {hasStationMap ? (
             <CompactSiteSummary environment={envelope.data} onOpenMap={onOpen} />
           ) : (
@@ -399,7 +387,7 @@ const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: 
     <CardShell
       title="测点位置"
       defaultExpanded={false}
-      meta={mapStations.every((station) => station.cumulative) ? undefined : '无固定参考的测点为本窗口变化'}
+      meta="各站最长窗口的水平变化"
       flush
     >
       <WhenVisible minHeight={288}>
@@ -431,10 +419,10 @@ export const EvidenceCard: FC<{ cardId: string; besideTable: boolean }> = ({ car
   const onOpen = () => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId });
   const numbers = evidenceNumbers(parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'));
   const citationNumber = numbers.get(cardId);
-  const hasEarlierSeries = step.envelope?.kind === 'gnss_series' && steps.some((candidate) => (
-    candidate.stationId === step.stationId && candidate.envelope?.kind === 'gnss_series'
+  const hasEarlierCard = steps.some((candidate) => (
+    hasEvidenceCard(candidate)
     && (numbers.get(candidate.evidenceId ?? '') ?? Infinity) < (citationNumber ?? Infinity)
   ));
-  const hasStationMap = stations.some((item) => Boolean(item.coordinates));
-  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierSeries && !besideTable} />;
+  const hasStationMap = stations.filter((item) => item.coordinates).length > 1;
+  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierCard && !besideTable} />;
 };

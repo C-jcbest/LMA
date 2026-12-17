@@ -156,7 +156,7 @@ const PrintStationMap: FC<{ stations: readonly StationEvidence[]; conclusions: R
               <line x1={x} y1={y} x2={x + Math.sin(radians) * length} y2={y - Math.cos(radians) * length}
                 stroke={PRINT_COLORS.text} strokeWidth="1.6" markerEnd="url(#print-arrow)" />
               <text x={x + 8} y={Math.cos(radians) < 0 ? y - 10 : y + 18} fontSize="10" fill={PRINT_COLORS.mutedText}>
-                {`${magnitude.toFixed(1)} mm · ${directionName(azimuth)}`}
+                {`${magnitude.toFixed(1)} mm · ${directionName(azimuth)} ${azimuth.toFixed(1)}°`}
               </text>
             </>
           );
@@ -265,7 +265,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
           {showMap && (
             <figure>
               <PrintStationMap stations={stations} conclusions={conclusionsByStation} />
-              <figcaption>测点位置与最新水平位移方向示意（北向上，箭头长度为相对示意，灰点为同组测点）。</figcaption>
+              <figcaption>测点位置与各站最长窗口首末水平变化方向示意（北向上，箭头长度为相对示意，灰点为同组测点）。</figcaption>
             </figure>
           )}
           {figures.map(({ numbers, step, data }) => (

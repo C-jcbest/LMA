@@ -4,7 +4,7 @@ import {
   dailyRainfallWithin,
   displacementBasisLabel,
   displacementOf,
-  latestHorizontal,
+  horizontalChange,
   peerSeriesFor,
   toDisplacement,
   type ChartColors,
@@ -43,7 +43,7 @@ describe('测点时间轴数据', () => {
     expect(displacementBasisLabel(data)).toBe('相对固定参考的累计位移');
     const points = displacementOf(data);
     expect(points.map((point) => point.n)).toEqual([10, null, 14]);
-    expect(latestHorizontal(data)).toEqual({ north: 14, east: 3 });
+    expect(horizontalChange(data)).toMatchObject({ north: 4, east: 3 });
   });
 
   it('平台未登记固定参考时说明并退回本窗口首点', () => {

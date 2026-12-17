@@ -44,3 +44,9 @@ daily_noise  # NAVR 图按各窗口分位数设置纵轴
 axis_limits  # 超出图幅的点以三角标记保留
 stepEventsOf  # 时间轴不绘制异常跳变标记
 stepEventText  # 数值事件保留在明细
+horizontalTrack  # 地图只保留观测窗口水平变化方向
+latestHorizontal  # 地图只保留观测窗口水平变化方向
+appendDownslopeFan  # 地图只保留观测窗口水平变化方向
+setMarkerDetail  # 地图只保留观测窗口水平变化方向
+playbackTimeline  # 地图只保留观测窗口水平变化方向
+azimuthDifference  # 地图只保留观测窗口水平变化方向

@@ -31,25 +31,6 @@ export const directionText = (azimuth: number) => `${directionName(azimuth)}ï¼ˆæ
 export const azimuthOf = (north: number, east: number) =>
   (Math.atan2(east, north) * (180 / Math.PI) + 360) % 360;
 
-export const azimuthDifference = (first: number, second: number) => {
-  const difference = Math.abs(first - second) % 360;
-  return difference > 180 ? 360 - difference : difference;
-};
-
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-
-export function appendDownslopeFan(node: HTMLElement, azimuth: number) {
-  const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
-  svg.setAttribute('viewBox', '0 0 80 80');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('evidence-map-marker__slope');
-  svg.style.transform = `translate(-50%, -50%) rotate(${azimuth}deg)`;
-  const wedge = document.createElementNS(SVG_NAMESPACE, 'path');
-  wedge.setAttribute('d', 'M40 40 L26.99 8.59 A34 34 0 0 1 53.01 8.59 Z');
-  svg.append(wedge);
-  node.prepend(svg);
-}
-
 export function setDisplacementArrow(node: HTMLElement, arrow: { azimuth: number; lengthPixels: number } | null) {
   let element = node.querySelector<HTMLElement>('.evidence-map-marker__arrow');
   if (!arrow) {
@@ -70,13 +51,6 @@ export function setDisplacementArrow(node: HTMLElement, arrow: { azimuth: number
   element.dataset.azimuth = String(targetAngle);
   element.style.height = `${arrow.lengthPixels}px`;
   element.style.transform = `rotate(${targetAngle}deg)`;
-}
-
-export function setMarkerDetail(node: HTMLElement, detail: string) {
-  const value = node.querySelector<HTMLElement>('.evidence-map-marker__value');
-  if (!value) return;
-  value.textContent = detail;
-  value.hidden = !detail;
 }
 
 export function createMapMarker(content: MapMarkerContent) {

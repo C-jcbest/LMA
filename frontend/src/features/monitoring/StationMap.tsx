@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PauseIcon, PlayIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { useTheme } from '@/app/providers/ThemeProvider';
-import { MorphIcon } from '@/components/ui/motion-primitives';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { MapLayerControl, MapStationSheet, MapZoomControls, type ClusterOption, type MapSheetInfo } from './MapLayerControl';
 import {
@@ -17,19 +15,15 @@ import {
   type MapLayerSelection,
 } from './basemap';
 import {
-  appendDownslopeFan,
-  azimuthDifference,
   azimuthOf,
   createMapMarker,
   directionName,
   directionText,
   placeMapMarkerLabels,
   setDisplacementArrow,
-  setMarkerDetail,
   type PlaceableMarker,
 } from './map-markers';
 import { validCoordinates } from './coordinates';
-import type { HorizontalSample } from './timeline';
 
 export interface MapStation {
   id: string;
@@ -39,9 +33,7 @@ export interface MapStation {
   longitude: number;
   northMillimeters: number | null;
   eastMillimeters: number | null;
-  cumulative: boolean;
-  downslopeAzimuth: number | null;
-  track: HorizontalSample[];
+  period?: string;
   status: string | null;
   reason: string | null;
   colorToken: string;
@@ -57,8 +49,6 @@ export interface ReferenceStation {
 
 const MAX_ARROW_PIXELS = 42;
 const MIN_ARROW_PIXELS = 14;
-const PLAYBACK_FRAMES = 100;
-const PLAYBACK_INTERVAL_MS = 110;
 const SEPARABLE_COORD_DEG = 0.00018;
 
 const isBaseStation = (station: { stationType: string | null }) => station.stationType === '基准站';
@@ -76,31 +66,6 @@ const stationPriority = (station: MapStation) => {
   if (station.colorToken === '--status-attention') return 30;
   if (!isBaseStation(station) && station.northMillimeters !== null && station.eastMillimeters !== null) return 20;
   return 15;
-};
-
-function slopeField(station: MapStation, displacementAzimuth: number | null) {
-  if (station.downslopeAzimuth === null) {
-    return null;
-  }
-  const value = displacementAzimuth === null
-    ? directionText(station.downslopeAzimuth)
-    : `${directionText(station.downslopeAzimuth)} · 与位移夹角 ${Math.round(azimuthDifference(displacementAzimuth, station.downslopeAzimuth))}°`;
-  return { label: '下坡方向（约 90 m 坡面）', value, wide: true };
-}
-
-function playbackTimeline(stations: readonly MapStation[]) {
-  return [...new Set(stations.flatMap((station) => station.track.map((sample) => sample.time)))].sort();
-}
-
-const sampleAt = (track: readonly HorizontalSample[], time: string) => {
-  let latest: HorizontalSample | null = null;
-  for (const sample of track) {
-    if (sample.time > time) {
-      break;
-    }
-    latest = sample;
-  }
-  return latest;
 };
 
 interface SelectionState {
@@ -130,25 +95,8 @@ export default function StationMap({ stations, references = [], onSelect, select
   const resolvedThemeRef = useRef(resolvedTheme);
   resolvedThemeRef.current = resolvedTheme;
   const layersRef = useRef<ReturnType<typeof createBaseLayers> | null>(null);
-  const markerNodesRef = useRef(new Map<string, HTMLElement>());
   const [mapError, setMapError] = useState('');
   const [selection, setSelection] = useState<SelectionState | null>(null);
-
-  const timeline = useMemo(() => playbackTimeline(stations), [stations]);
-  const lastFrame = Math.max(0, timeline.length - 1);
-  const [frame, setFrame] = useState(lastFrame);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const largestOverTime = useMemo(() => Math.max(0, ...stations.flatMap((station) => (
-    isBaseStation(station) ? [] : station.track.map((sample) => Math.hypot(sample.north, sample.east))
-  ))), [stations]);
-
-  useEffect(() => {
-    setFrame(lastFrame);
-    setIsPlaying(false);
-  }, [lastFrame]);
-
-  const safeFrame = Math.max(0, Math.min(frame, lastFrame));
-  const currentTime = timeline.length > 1 ? timeline[safeFrame] : undefined;
 
   const fitAllMarkers = useCallback(() => {
     const map = mapRef.current;
@@ -186,7 +134,6 @@ export default function StationMap({ stations, references = [], onSelect, select
         ? 0
         : Math.hypot(station.northMillimeters, station.eastMillimeters)
     )));
-    markerNodesRef.current.clear();
 
     const markerByKey = new Map<string, { marker: AMap.Marker; lat: number; lng: number }>();
 
@@ -217,9 +164,6 @@ export default function StationMap({ stations, references = [], onSelect, select
         colorToken: station.colorToken,
         reference: isBaseStation(station),
       });
-      if (station.downslopeAzimuth !== null) {
-        appendDownslopeFan(element, station.downslopeAzimuth);
-      }
       const magnitude = hasDisplacement ? Math.hypot(station.northMillimeters!, station.eastMillimeters!) : 0;
       if (magnitude > 0 && largest > 0) {
         setDisplacementArrow(element, {
@@ -227,7 +171,6 @@ export default function StationMap({ stations, references = [], onSelect, select
           lengthPixels: arrowLength(magnitude, largest),
         });
       }
-      markerNodesRef.current.set(station.id, element);
       const position = amapPosition(station);
       const marker = new sdk.Marker({ position, content: element, anchor: 'center' });
       markerByKey.set(key, { marker, lat: station.latitude, lng: station.longitude });
@@ -300,7 +243,6 @@ export default function StationMap({ stations, references = [], onSelect, select
       mapRef.current = null;
       allMarkersRef.current = [];
       layersRef.current = null;
-      markerNodesRef.current.clear();
     };
   }, [stations, references, sdk]);
 
@@ -310,47 +252,6 @@ export default function StationMap({ stations, references = [], onSelect, select
       applyMapStyle(mapRef.current, layerSelection.baseLayer, resolvedTheme);
     }
   }, [layerSelection, resolvedTheme]);
-
-  useEffect(() => {
-    if (!currentTime) {
-      return;
-    }
-    for (const station of stations) {
-      const element = markerNodesRef.current.get(station.id);
-      if (!element || isBaseStation(station) || station.track.length === 0) {
-        continue;
-      }
-      const sample = sampleAt(station.track, currentTime);
-      if (!sample) {
-        setDisplacementArrow(element, null);
-        setMarkerDetail(element, '');
-        continue;
-      }
-      const magnitude = Math.hypot(sample.north, sample.east);
-      setDisplacementArrow(element, magnitude > 0 && largestOverTime > 0
-        ? { azimuth: azimuthOf(sample.north, sample.east), lengthPixels: arrowLength(magnitude, largestOverTime) }
-        : null);
-      setMarkerDetail(element, compactDisplacementDetail(sample.north, sample.east));
-    }
-  }, [currentTime, stations, largestOverTime, sdk]);
-
-  useEffect(() => {
-    if (!isPlaying) return;
-    if (safeFrame >= lastFrame) {
-      setIsPlaying(false);
-      return;
-    }
-    const step = Math.max(1, Math.ceil(timeline.length / PLAYBACK_FRAMES));
-    const timer = window.setTimeout(() => setFrame(Math.min(lastFrame, safeFrame + step)), PLAYBACK_INTERVAL_MS);
-    return () => window.clearTimeout(timer);
-  }, [isPlaying, safeFrame, timeline.length, lastFrame]);
-
-  const togglePlayback = () => {
-    if (!isPlaying && safeFrame >= lastFrame) {
-      setFrame(0);
-    }
-    setIsPlaying((value) => !value);
-  };
 
   const clusterOptions = useMemo<ClusterOption[]>(() => {
     if (!selection || selection.clusterKeys.length <= 1) return [];
@@ -382,11 +283,7 @@ export default function StationMap({ stations, references = [], onSelect, select
     }
     const station = stations.find((item) => item.id === key.slice('station:'.length));
     if (!station) return null;
-    const liveSample = currentTime && !isBaseStation(station) && station.track.length > 0
-      ? sampleAt(station.track, currentTime)
-      : null;
-    const north = liveSample ? liveSample.north : station.northMillimeters;
-    const east = liveSample ? liveSample.east : station.eastMillimeters;
+    const { northMillimeters: north, eastMillimeters: east } = station;
     const hasDisplacement = !isBaseStation(station) && north !== null && east !== null;
     const magnitude = hasDisplacement ? Math.hypot(north!, east!) : null;
     const displacementAzimuth = magnitude ? azimuthOf(north!, east!) : null;
@@ -397,8 +294,6 @@ export default function StationMap({ stations, references = [], onSelect, select
         { label: '东向分量', value: `${east!.toFixed(1)} mm` },
       );
     }
-    const slope = slopeField(station, displacementAzimuth);
-    if (slope) fields.push(slope);
     fields.push({ label: '坐标（WGS84）', value: `${station.latitude.toFixed(6)}, ${station.longitude.toFixed(6)}`, wide: true });
     let note: string | undefined;
     if (isBaseStation(station)) {
@@ -415,7 +310,7 @@ export default function StationMap({ stations, references = [], onSelect, select
       status: station.status,
       reason: station.reason,
       metric: magnitude === null ? undefined : {
-        label: station.cumulative ? '累计水平位移' : '本窗口水平变化',
+        label: station.period ?? '本窗口水平变化',
         value: magnitude.toFixed(1),
         unit: 'mm',
         direction: displacementAzimuth === null ? null : directionText(displacementAzimuth),
@@ -430,9 +325,8 @@ export default function StationMap({ stations, references = [], onSelect, select
         },
       },
     };
-  }, [selection, stations, references, currentTime, selectLabel]);
+  }, [selection, stations, references, selectLabel]);
 
-  const hasSlope = stations.some((station) => station.downslopeAzimuth !== null);
   const hasBase = stations.some((station) => isBaseStation(station)) || references.some((station) => isBaseStation(station));
   const hasContextPeer = references.some((station) => !isBaseStation(station));
   const zoomBy = (delta: number) => {
@@ -483,39 +377,6 @@ export default function StationMap({ stations, references = [], onSelect, select
           )}
         </div>
 
-        {timeline.length > 1 && (
-          <div
-            data-map-overlay=""
-            className="flex items-center gap-2.5 border-t border-border/70 bg-card px-3 py-2"
-          >
-            <button
-              type="button"
-              onClick={togglePlayback}
-              aria-label={isPlaying ? '暂停位移回放' : '播放位移回放'}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <MorphIcon activeKey={isPlaying ? 'pause' : 'play'}>
-                {isPlaying ? <PauseIcon className="size-3.5" aria-hidden /> : <PlayIcon className="size-3.5 translate-x-px" aria-hidden />}
-              </MorphIcon>
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={lastFrame}
-              value={safeFrame}
-              aria-label="位移回放时刻"
-              onChange={(event) => {
-                setIsPlaying(false);
-                setFrame(Number(event.target.value));
-              }}
-              className="min-w-0 flex-1 accent-primary"
-            />
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {currentTime?.slice(5, 16) ?? ''}
-            </span>
-          </div>
-        )}
-
         {isCompact && (
           <MapStationSheet
             docked
@@ -549,12 +410,6 @@ export default function StationMap({ stations, references = [], onSelect, select
           <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden><path d="M8 14V3M8 3l-4 4M8 3l4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           水平位移
         </li>
-        {hasSlope && (
-          <li className="inline-flex items-center gap-1.5">
-            <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden><path d="M8 14L3 3A12 12 0 0 1 13 3Z" fill="currentColor" fillOpacity="0.2" stroke="currentColor" strokeDasharray="2 1.5" /></svg>
-            下坡方向
-          </li>
-        )}
         {hasContextPeer && (
           <li className="inline-flex items-center gap-1.5">
             <span className="size-2.5 rounded-full border border-status-unknown bg-transparent" aria-hidden />

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapContentOf } from '../src/features/monitoring/EvidenceCards';
 import type { StationEvidence } from '../src/features/monitoring/investigation';
-import { azimuthDifference, azimuthOf, createMapMarker, placeMapMarkerLabels, setDisplacementArrow } from '../src/features/monitoring/map-markers';
-import { horizontalTrack } from '../src/features/monitoring/timeline';
+import { azimuthOf, createMapMarker, placeMapMarkerLabels, setDisplacementArrow } from '../src/features/monitoring/map-markers';
 import type { GnssArtifactData, SiteEnvironmentArtifactData } from '../src/types/envelope';
 
 const series = (fields: Partial<GnssArtifactData> = {}): GnssArtifactData => ({
@@ -58,35 +57,19 @@ describe('对话中的测点地图', () => {
     expect(content.references.map((item) => item.name)).toEqual(['测点B']);
   });
 
-  it('有场地依据时带出下坡方向，轨迹是相对固定参考的水平位移并跳过分量缺失的时刻', () => {
+  it('箭头表示首末共同观测的水平变化，场地坡向不参与位移', () => {
     const content = mapContentOf([station({
       site: [{ version: 1, kind: 'site_environment', status: 'success', data: site(95), toolCallId: 's1' }],
     })], new Map());
     const [mapStation] = content.stations;
-    expect(mapStation!.downslopeAzimuth).toBe(95);
-    expect(mapStation!.track).toEqual([
-      { time: '2026-11-01 00:00:00', north: 1, east: 1 },
-      { time: '2026-11-03 00:00:00', north: 3, east: 4 },
-    ]);
-    expect(mapStation!.northMillimeters).toBe(3);
-    expect(mapStation!.eastMillimeters).toBe(4);
+    expect(mapStation!.northMillimeters).toBe(2);
+    expect(mapStation!.eastMillimeters).toBe(3);
+    expect(mapStation!.period).toBe('2026-11-01 00:00 至 2026-11-03 00:00');
   });
 
-  it('轨迹点过多时等间隔抽取并保留首末点', () => {
-    const points = Array.from({ length: 1000 }, (_, index) => ({
-      time: `t${String(index).padStart(4, '0')}`, n: 100 + index / 1000, e: 200, u: 300,
-    }));
-    const track = horizontalTrack(series({ points }), 240);
-    expect(track).toHaveLength(240);
-    expect(track[0]!.time).toBe('t0000');
-    expect(track.at(-1)!.time).toBe('t0999');
-  });
-
-  it('方位从正北顺时针，夹角取较小的一侧', () => {
+  it('方位从正北顺时针', () => {
     expect(azimuthOf(0, 1)).toBe(90);
     expect(azimuthOf(-1, 0)).toBe(180);
-    expect(azimuthDifference(350, 10)).toBe(20);
-    expect(azimuthDifference(90, 270)).toBe(180);
   });
 
   it('标签避开向右位移箭头，且忽略非有限坐标点位而不抛出错误', () => {

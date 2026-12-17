@@ -3,14 +3,14 @@ import { useAuiState } from '@assistant-ui/react';
 import { MarkdownText } from '@/components/markdown-text';
 import { cn } from 'cn';
 import { cardReferenceFromHref, citedEvidenceIds, evidenceNumbers, insertEvidenceCards, type CardReference } from './evidence-cards';
-import { EvidenceCard, hasEvidenceCard, mapContentOf } from './EvidenceCards';
+import { EvidenceCard, hasEvidenceCard } from './EvidenceCards';
 import { buildSteps, collectStations, findCitedTool, splitAnswerParts, type InvestigationStep } from './investigation';
 import { useStationInspector } from './StationInspectorContext';
 
 const EvidenceContext = createContext<{ steps: InvestigationStep[]; numbers: Map<string, number> }>({ steps: [], numbers: new Map() });
 
 const PriorCitation: FC<{ id: string; number: number }> = ({ id, number }) => {
-  const { openEvidence } = useStationInspector();
+  const { openEvidence, selection } = useStationInspector();
   const messages = useAuiState((state) => state.thread.messages);
   const messageId = useAuiState((state) => state.message.id);
   const source = useMemo(() => {
@@ -30,6 +30,7 @@ const PriorCitation: FC<{ id: string; number: number }> = ({ id, number }) => {
   if (!source) return null;
   return (
     <button type="button" aria-label={`查看依据 ${number}：${source.detail ?? '之前的调查'}`}
+      aria-pressed={selection?.messageId === source.messageId && selection.toolCallId === source.toolCallId}
       className="evidence-citation" onClick={() => openEvidence(source)}>
       {number}
     </button>
@@ -39,7 +40,7 @@ const PriorCitation: FC<{ id: string; number: number }> = ({ id, number }) => {
 const EvidenceLink: FC<ComponentProps<'a'>> = ({ href, children, ...props }) => {
   const messageId = useAuiState((state) => state.message.id);
   const { steps, numbers } = useContext(EvidenceContext);
-  const { openEvidence } = useStationInspector();
+  const { openEvidence, selection } = useStationInspector();
   if (cardReferenceFromHref(href) !== null) {
     return null;
   }
@@ -56,6 +57,7 @@ const EvidenceLink: FC<ComponentProps<'a'>> = ({ href, children, ...props }) => 
     <button
       type="button"
       aria-label={`查看依据 ${citationNumber}：${step.detail ?? step.label}`}
+      aria-pressed={selection?.messageId === messageId && selection.toolCallId === step.toolCallId}
       className="evidence-citation"
       onClick={() => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId })}
     >{citationNumber}</button>
@@ -107,10 +109,17 @@ export const EvidenceMarkdown: FC = () => {
   const earlierTexts = visibleTexts
     .filter((item) => (partIndex >= 0 ? item.index < partIndex : item.text !== text))
     .map((item) => item.text);
-  const cardKey = steps.filter(hasEvidenceCard).map((step) => step.evidenceId).join();
+  const cards = steps.filter(hasEvidenceCard);
+  const hasChart = cards.some((step) => step.envelope?.kind === 'gnss_series' && context.numbers.has(step.evidenceId!));
+  const cardKey = cards.filter((step) => {
+    const kind = step.envelope?.kind;
+    if (!hasChart) return true;
+    // 计算与场地仍可从原文的引用直接进入，避免同一段落连续插入多份明细。
+    return kind !== 'computation' && kind !== 'site_environment';
+  }).map((step) => step.evidenceId).join();
   const alreadyShownKey = earlierTexts.flatMap(citedEvidenceIds).join();
   const isFirstAnswerPart = partIndex >= 0 ? partIndex === firstAnswerTextIndex : earlierTexts.length === 0;
-  const includeStationMap = !isRunning && isFirstAnswerPart && mapContentOf(stations, new Map()).stations.length > 0;
+  const includeStationMap = !isRunning && isFirstAnswerPart && stations.filter((item) => item.coordinates).length > 1;
 
   const preprocess = useCallback(
     (markdown: string) => insertEvidenceCards(markdown, {

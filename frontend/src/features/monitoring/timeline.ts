@@ -83,32 +83,18 @@ export function toDisplacement(
 
 export const displacementOf = (data: GnssArtifactData) => toDisplacement(data.points, referenceOf(data));
 
-export function latestHorizontal(data: GnssArtifactData): { north: number; east: number } | null {
-  const points = displacementOf(data);
-  for (let index = points.length - 1; index >= 0; index -= 1) {
-    const point = points[index]!;
-    if (point.n !== null && point.e !== null) {
-      return { north: point.n, east: point.e };
-    }
-  }
-  return null;
-}
-
-export interface HorizontalSample {
-  time: string;
-  north: number;
-  east: number;
-}
-
-export function horizontalTrack(data: GnssArtifactData, maxSamples = 240): HorizontalSample[] {
-  const samples = displacementOf(data).flatMap((point) => (
-    point.n === null || point.e === null ? [] : [{ time: point.time, north: point.n, east: point.e }]
+export function horizontalChange(data: GnssArtifactData) {
+  const valid = data.points.filter((point) => (
+    toFiniteGnssNumber(point.n) !== null && toFiniteGnssNumber(point.e) !== null
   ));
-  if (samples.length <= maxSamples) {
-    return samples;
-  }
-  const step = (samples.length - 1) / (maxSamples - 1);
-  return Array.from({ length: maxSamples }, (_, index) => samples[Math.round(index * step)]!);
+  if (valid.length < 2) return null;
+  const first = valid[0]!;
+  const last = valid.at(-1)!;
+  return {
+    north: roundToHundredth((Number(last.n) - Number(first.n)) * MILLIMETERS_PER_METER),
+    east: roundToHundredth((Number(last.e) - Number(first.e)) * MILLIMETERS_PER_METER),
+    period: first.time.slice(0, 16) + ' 至 ' + last.time.slice(0, 16),
+  };
 }
 
 export function comparedStationNames(data: GnssArtifactData): string[] {
@@ -223,6 +209,7 @@ export interface ChartColors {
 export type TimelineMode = 'components' | 'peers';
 
 export interface TimelineInput {
+  axis?: Axis;
   data: GnssArtifactData;
   rainfall: readonly DailyRainfall[];
   peers: readonly PeerSeries[];
@@ -327,7 +314,7 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
         displacementLine('北向 N', lineValues('n'), colors.north, 1.75),
         displacementLine('东向 E', lineValues('e'), colors.east, 1.75),
         displacementLine('垂直 U', lineValues('u'), colors.up, 1.75),
-      ]
+      ].filter((_, index) => !input.axis || AXES[index] === input.axis)
     : [
         ...peers.map((peer) => displacementLine(
           peer.name,
