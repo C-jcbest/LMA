@@ -2,7 +2,9 @@ import { useContext, useEffect, useMemo, useState, type FC } from 'react';
 import { ModelRetryContext } from '@/app/providers/AssistantProvider';
 import { ActionBarPrimitive, useAuiState, type AssistantState } from '@assistant-ui/react';
 import { AlertCircleIcon, CheckIcon, ChevronRightIcon, Loader2Icon, MinusIcon, RefreshCwIcon } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Button } from '@/components/ui/button';
+import { EASE_IN, EASE_OUT } from '@/components/ui/motion-primitives';
 import {
   Collapsible,
   CollapsibleContent,
@@ -25,7 +27,7 @@ import {
 } from './investigation';
 import { ConclusionStatusStrip } from './InvestigationReport';
 import { useStationInspector } from './StationInspectorContext';
-import { displacementOf, seriesDuration } from './timeline';
+import { displacementOf, seriesDuration, seriesLabel } from './timeline';
 
 const MAX_VISIBLE_STATIONS = 6;
 const SPARKLINE_WIDTH = 40;
@@ -203,6 +205,27 @@ const headlineOf = (steps: readonly InvestigationStep[], stationCount: number, i
     : `已完成 ${steps.length} 项查询`;
 };
 
+const LiveObservationPill: FC<{ steps: InvestigationStep[]; messageId: string }> = ({ steps, messageId }) => {
+  const { openEvidence } = useStationInspector();
+  const step = steps.find(
+    (item) => item.state === 'complete' && item.stationId && item.envelope?.kind === 'gnss_series' && item.envelope.data.points.length > 0,
+  );
+  if (!step || step.envelope?.kind !== 'gnss_series') return null;
+  const { data } = step.envelope;
+  return (
+    <button
+      type="button"
+      onClick={() => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId })}
+      className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-1.5 text-start text-xs transition hover:bg-muted active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="font-medium text-foreground">{data.station_name}</span>
+      <span className="min-w-0 truncate text-muted-foreground tabular-nums">{seriesLabel(data)}</span>
+      {step.summary && <span className="ms-auto shrink-0 font-medium text-foreground/85 tabular-nums">{step.summary}</span>}
+      <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+  );
+};
+
 export const InvestigationProcess: FC = () => {
   const messageId = useAuiState((state) => state.message.id);
   const parts = useAuiState((state) => state.message.parts);
@@ -215,7 +238,7 @@ export const InvestigationProcess: FC = () => {
   const stations = useMemo(() => collectStations(parts), [parts]);
   const conclusions = useMemo(() => findConclusions(parts), [parts]);
   const steps = useMemo(() => buildSteps(parts, stations), [parts, stations]);
-  const { narrationNotes } = useMemo(() => splitAnswerParts(parts, isRunning), [parts, isRunning]);
+  const { narrationNotes, firstAnswerTextIndex } = useMemo(() => splitAnswerParts(parts, isRunning), [parts, isRunning]);
   const failures = steps.filter((step) => step.state === 'failed' && step.envelope?.error);
 
   if (steps.length === 0) return null;
@@ -262,6 +285,18 @@ export const InvestigationProcess: FC = () => {
           </div>
         </CollapsibleContent>
       </Collapsible>
+      <AnimatePresence initial={false}>
+        {isRunning && firstAnswerTextIndex < 0 && !isExpanded && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto', transition: EASE_OUT }}
+            exit={{ opacity: 0, height: 0, transition: EASE_IN }}
+            className="overflow-hidden"
+          >
+            <LiveObservationPill steps={steps} messageId={messageId} />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {failures.length > 0 && (
         <Collapsible open={showFailures} onOpenChange={setShowFailures}>
