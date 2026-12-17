@@ -70,6 +70,8 @@ def _dataset(identifier: str, message: ToolMessage | None) -> tuple[dict, str]:
             tables["daily"] = history["daily"]
         if history.get("hourly"):
             tables["hourly"] = history["hourly"]
+        if data.get("today_hourly"):
+            tables["today_hourly"] = data["today_hourly"]
         forecast = data.get("forecast") or {}
         if forecast.get("daily"):
             tables["forecast"] = forecast["daily"]
@@ -116,17 +118,20 @@ async def compute(
     两站差值、变化前若干天累计雨量、位移方位与坡向的夹角。数据已在会话中，不重新请求平台。
 
     代码中可用 pd、np、math、statistics；data[依据编号] 是对应数据，只有一个输入时也可直接用 df。
-    - 位移：DataFrame，时间索引，列 n/e/u 为原始坐标（m），dn/de/du/dh/dd 为相对平台固定参考的位移（mm，参考缺失时为 NaN）。
+    - 位移：DataFrame，索引为无时区 DatetimeIndex（time 已是索引，不是列；切片用无时区字符串如 '2026-10-01'）。
+      列 n/e/u 为原始坐标（m），dn/de/du/dh/dd 为相对平台固定参考的位移（mm，参考缺失时为 NaN）。
+      与逐日天气按天对齐时用 df.index.normalize() 或 df.resample('D')。
       该依据带对比站时，peers[依据编号] 是 {测点名: 同样结构的 DataFrame}。
-    - 天气：字典，可能含 "daily"（逐日降雨、气温、降雪等）、"hourly"（逐小时 precipitation）、"today_hourly"（当天逐小时降水，
-      含预报）、"forecast"，均为时间索引 DataFrame。
+    - 天气：字典，可能含 "daily"（列 precipitation_sum/precipitation_hours/temperature_2m_max/temperature_2m_min/
+      snowfall_sum/wind_speed_10m_max/wind_gusts_10m_max，索引为零点无时区 DatetimeIndex）、
+      "hourly"/"today_hourly"（列 precipitation，无时区 DatetimeIndex）、"forecast"（逐日预报 DataFrame）。
     - 场地环境、测点台账、已有计算结果：原样的 JSON 值（字典或列表）。
-    相关统计可一起算，赋给 result（数值、字典、Series 或 DataFrame，表格最多返回 200 行）。
+    相关统计尽量一次算完并赋给 result（数值、字典、Series 或 DataFrame，表格最多返回 200 行）。
     输入依据保留原始数据，变量仅在本次计算有效。print 的内容也会返回，无需重复打印 result。
     result 会原样以表格展示给用户：字典的键、列名和索引用简短的中文业务名称并注明单位（如“累计降雨(mm)”）；
     几组同类指标（如前后两段的天数、雨量、最大日雨量）用 DataFrame 每组一行，不要嵌套字典。
-    类型判断用 isinstance，例如 isinstance(df, pd.DataFrame)。不支持 type()、下划线开头的变量（含单独的 _）
-    或私有属性。除 pandas、numpy、math、statistics 外不能导入其他模块，也不能读写文件。
+    类型判断用 isinstance，不支持 type()、下划线开头的变量（含单独的 _）或私有属性。
+    除 pandas、numpy、math、statistics 外不能导入其他模块，也不能读写文件。
     """
     try:
         validate_code(code)

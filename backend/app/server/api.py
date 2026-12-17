@@ -43,10 +43,12 @@ from app.monitoring_data import (
     STATION_STATUS_TEXT,
     STATION_TYPE_TEXT,
     build_platform_client,
+    close_shared_platform_clients,
     monitoring_scope,
     series_artifact_data,
     station_coordinates,
 )
+from app.open_meteo import close_shared_http_clients
 from app.rainfall import RESPONSE_WINDOW_DAYS, daily_rainfall, heavy_rain_events, rainfall_payload, with_displacement_rates
 from app.server.auth import auth_enabled, auth_router, require_login
 from app.server.messages import project_message, project_state
@@ -171,6 +173,7 @@ class ActiveRun:
     project: Callable[[dict], dict] = project_state
 
     model_stream: ModelStream = field(default_factory=ModelStream)
+    _retrying: bool = False
     _started: float = field(default_factory=monotonic)
     _first_text_ms: int | None = None
     _first_tool_ms: int | None = None
@@ -182,10 +185,15 @@ class ActiveRun:
     _stream_key: tuple | None = None
 
     def notify_model_retry(self) -> None:
-        self.publish(sse_event("custom", {"type": "model_retry"}))
+        self._retrying = True
+        self.flush_messages()
+        event = sse_event("custom", {"type": "model_retry"})
+        for queue in self.subscribers:
+            queue.put_nowait(event)
 
     def publish_message(self, message: BaseMessage, metadata: dict) -> None:
         self._received += 1
+        self._retrying = False
         node = metadata.get("langgraph_node")
         if not isinstance(message, AIMessageChunk):
             self.flush_messages()
@@ -269,6 +277,8 @@ class ActiveRun:
                 queue.put_nowait(sse_event("values", self.project(self.latest_values)))
             for event in self.events_since_values:
                 queue.put_nowait(event)
+            if self._retrying and not self.finished.is_set():
+                queue.put_nowait(sse_event("custom", {"type": "model_retry"}))
         if self.finished.is_set():
             queue.put_nowait(None)
         else:
@@ -465,6 +475,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                         run.cancel_scope.cancel()
                 if runs:
                     await asyncio.gather(*(run.finished.wait() for run in runs))
+                await close_shared_platform_clients()
+                await close_shared_http_clients()
                 if app.state.tracing.client is not None:
                     await asyncio.to_thread(app.state.tracing.client.shutdown)
 
@@ -788,7 +800,13 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         async with state_locks.setdefault(key, asyncio.Lock()):
             require_idle(session_id)
             snapshot = await commit_completed_tool_results(app.state.agent, config)
-            control = ActiveRun(id=str(uuid4()))
+            control = ActiveRun(
+                id=str(uuid4()),
+                model_stream=ModelStream(
+                    idle_seconds=settings.agent_model_idle_timeout_seconds,
+                    first_chunk_seconds=settings.agent_model_first_chunk_timeout_seconds,
+                ),
+            )
             active_runs[key] = control
         config = snapshot.config if snapshot.created_at else config
         try:

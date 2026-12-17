@@ -17,6 +17,19 @@ export function NewInvestigation() {
   return <InvestigationWelcome key={threadId} />;
 }
 
+const STRUCTURED_SUGGESTION = /^查看\s+(.+?)（([^）]+)）：(.+)$/;
+
+function parseSuggestion(text: string): { headline: string; meta?: string } {
+  const match = STRUCTURED_SUGGESTION.exec(text);
+  if (!match) {
+    return { headline: text };
+  }
+  return {
+    headline: match[3]!.trim(),
+    meta: `${match[1]!.trim()} · ${match[2]!.trim()}`,
+  };
+}
+
 function InvestigationWelcome() {
   const client = useLmaClient();
   const aui = useAui();
@@ -70,22 +83,30 @@ function InvestigationWelcome() {
             exit={{ opacity: 0, transition: EASE_IN }}
             className="space-y-1.5"
           >
-            {questions.map((question, index) => (
+            {questions.map((question, index) => {
+              const parsed = parseSuggestion(question);
+              return (
               <motion.button
                 key={question}
                 type="button"
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0, transition: { ...EASE_OUT, delay: index * 0.035 } }}
-                className="group flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm leading-6 text-muted-foreground transition hover:border-border hover:bg-card hover:text-foreground active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm leading-6 text-foreground/85 transition hover:border-border hover:bg-card hover:text-foreground active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => {
                   aui.composer().setText(question);
                   composerInputRef.current?.focus();
                 }}
               >
-                <span>{question}</span>
-                <CornerDownLeftIcon aria-hidden className="size-4 shrink-0 opacity-45 transition-opacity group-hover:opacity-100" />
+                <span className="min-w-0">
+                  <span className="block">{parsed.headline}</span>
+                  {parsed.meta && (
+                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{parsed.meta}</span>
+                  )}
+                </span>
+                <CornerDownLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-45 transition-opacity group-hover:opacity-100" />
               </motion.button>
-            ))}
+              );
+            })}
           </motion.div>
         )}
       </AnimatePresence>

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     agent_max_retries: int = Field(default=2, ge=0, le=5)
     agent_retry_initial_delay: float = Field(default=0.5, ge=0, le=10)
     agent_retry_max_delay: float = Field(default=4.0, ge=0, le=30)
+    agent_model_first_chunk_timeout_seconds: float = Field(default=30.0, ge=5, le=180)
+    agent_model_idle_timeout_seconds: float = Field(default=15.0, ge=5, le=120)
     agent_model_run_limit: int = Field(default=30, ge=1, le=100)
     agent_tool_run_limit: int = Field(default=40, ge=1, le=200)
     agent_inline_points_limit: int = Field(default=72, ge=0, le=1000)

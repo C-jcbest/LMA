@@ -63,6 +63,7 @@ def weather() -> tuple[str, dict]:
         "query": {"timezone": "Asia/Shanghai", "history_start_date": "2026-10-01", "history_end_date": "2026-10-01", "forecast_days": 0, "hourly": True},
         "history": {"daily": {"time": ["2026-10-01"], "precipitation_sum": [3.0]},
                     "hourly": {"time": ["2026-10-01T00:00", "2026-10-01T01:00", "2026-10-01T02:00"], "precipitation": [0.5, None, 1.5]}},
+        "today_hourly": {"time": ["2026-10-02T00:00", "2026-10-02T01:00"], "precipitation": [0.2, 0.8]},
     })
 
 
@@ -145,9 +146,9 @@ class ComputeTests(AgentToolTestCase):
         results = await self.run_calls(
             call("w1", "weather"),
             call("c1", "compute", {"description": "统计降雨", "inputs": [evidence_id("w1")],
-                                   "code": "hourly = data[list(data)[0]]['hourly']\nresult = {'sum': hourly['precipitation'].sum(), 'missing': int(hourly['precipitation'].isna().sum())}"}),
+                                   "code": "w = data[list(data)[0]]\nhourly = w['hourly']\ntoday = w['today_hourly']\nresult = {'sum': hourly['precipitation'].sum(), 'missing': int(hourly['precipitation'].isna().sum()), 'today_sum': round(float(today['precipitation'].sum()), 1)}"}),
         )
-        self.assertEqual(json.loads(results["c1"].content)["result"], {"sum": 2.0, "missing": 1})
+        self.assertEqual(json.loads(results["c1"].content)["result"], {"sum": 2.0, "missing": 1, "today_sum": 1.0})
 
     async def test_printed_tables_keep_middle_columns_and_mark_oversized_results(self):
         results = await self.run_calls(

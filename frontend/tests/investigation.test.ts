@@ -1,6 +1,6 @@
 import type { PartState } from '@assistant-ui/react';
 import { describe, expect, it } from 'vitest';
-import { answerToMarkdown, buildSteps, collectStations, splitAnswerParts } from '../src/features/monitoring/investigation';
+import { answerToMarkdown, buildSteps, collectStations, deriveFollowUpSuggestions, splitAnswerParts } from '../src/features/monitoring/investigation';
 
 it('同段多个数值范围不会把中间的观测划去', () => {
   const markdown = answerToMarkdown([{ type: 'text', text: '北向 3~6 mm，垂向 −4~−2 mm。~~撤销~~' } as PartState]);
@@ -259,13 +259,24 @@ describe('调查过程由官方 tool part 派生', () => {
     expect(collectStations(parts)[0]!.series).toHaveLength(1);
   });
 
-  it('取消不呈现为失败，运行中的步骤使用进行时文案', () => {
-    const [cancelled, running] = stepsOf([
+  it('取消不呈现为失败，运行中的步骤使用进行时文案并安全展示对象与窗口', () => {
+    const [cancelled, running, dispRunning, uuidRunning] = stepsOf([
       toolPart('get_displacement', { status: { type: 'incomplete', reason: 'cancelled' } }),
       toolPart('find_stations', { status: { type: 'running' } }),
+      toolPart('get_displacement', {
+        status: { type: 'running' },
+        args: { station_name_or_uuid: 'SCWM-04', sampling: 'daily', sample_days: 90 },
+      }),
+      toolPart('get_displacement', {
+        status: { type: 'running' },
+        args: { station_name_or_uuid: '11111111-1111-1111-1111-111111111111', sampling: 'hourly', sample_days: 7 },
+      }),
     ]);
     expect(cancelled).toMatchObject({ state: 'cancelled' });
     expect(running).toMatchObject({ state: 'running', label: '正在查询监测点…' });
+    expect(dispRunning).toMatchObject({ state: 'running', detail: 'SCWM-04 · 近 90 天日' });
+    expect(uuidRunning?.detail).toBe('近 7 天小时');
+    expect(uuidRunning?.detail).not.toContain('11111111');
   });
 
   it('空结果给出说明，不生成测点入口', () => {
@@ -320,5 +331,13 @@ describe('调查过程由官方 tool part 派生', () => {
     const md = answerToMarkdown(parts);
     expect(md).not.toContain('我来调查');
     expect(md).toContain('建议人工复核');
+  });
+
+  it('根据本轮未覆盖的维度生成下一步追问建议', () => {
+    const gnssOnly = [toolPart('get_displacement', { artifact: gnssEnvelope('SCWM-04') })];
+    const followUps = deriveFollowUpSuggestions(gnssOnly);
+    expect(followUps.length).toBeGreaterThanOrEqual(2);
+    expect(followUps[0]!.label).toContain('降雨');
+    expect(followUps.some((item) => item.label.includes('同组'))).toBe(true);
   });
 });

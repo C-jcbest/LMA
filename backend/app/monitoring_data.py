@@ -60,13 +60,50 @@ def non_displacement_note(station_type: int | None) -> str | None:
 _UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
+_shared_clients: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], BeidouClient]] = WeakKeyDictionary()
+_shared_station_list: tuple[tuple[str, str, str], list[Station], float] | None = None
+
+
+class _BorrowedBeidouClient:
+    """借用应用级共享北斗客户端：保留 8 小时会话和连接池，退出局部作用域时不关闭底层连接。"""
+
+    def __init__(self, target: BeidouClient):
+        self._target = target
+
+    async def __aenter__(self) -> "_BorrowedBeidouClient":
+        return self
+
+    async def __aexit__(self, *exc_info) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+    def __getattr__(self, name: str):
+        return getattr(self._target, name)
+
+
 def build_platform_client() -> BeidouClient:
     settings = get_settings()
-    return BeidouClient(
-        base_url=settings.beidou_api_base_url,
-        username=settings.beidou_username,
-        password=settings.beidou_password,
-    )
+    key = (settings.beidou_api_base_url, settings.beidou_username, settings.beidou_password)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return BeidouClient(base_url=key[0], username=key[1], password=key[2])
+    bucket = _shared_clients.setdefault(loop, {})
+    client = bucket.get(key)
+    if client is None or client._client.is_closed:
+        client = BeidouClient(base_url=key[0], username=key[1], password=key[2])
+        bucket[key] = client
+    return _BorrowedBeidouClient(client)  # type: ignore[return-value]
+
+
+async def close_shared_platform_clients() -> None:
+    loop = asyncio.get_running_loop()
+    bucket = _shared_clients.pop(loop, None)
+    if not bucket:
+        return
+    await asyncio.gather(*(client.aclose() for client in bucket.values()), return_exceptions=True)
 
 
 def station_coordinates(station: Station) -> tuple[float | None, float | None]:
@@ -218,14 +255,30 @@ class MonitoringData:
         return self._client
 
     async def stations(self) -> list[Station]:
+        global _shared_station_list
         async with self._station_lock:
             if self._stations is None:
                 cached = self._cache.fresh_stations()
                 if cached is not None:
                     self._stations = cached
                 else:
-                    self._stations = await self.client().get_stations()
-                    self._cache.stations_cache = (self._stations, time.monotonic())
+                    client = self.client()
+                    shared_key = None
+                    if isinstance(client, _BorrowedBeidouClient):
+                        settings = get_settings()
+                        shared_key = (settings.beidou_api_base_url, settings.beidou_username, settings.beidou_password)
+                        if (
+                            _shared_station_list is not None
+                            and _shared_station_list[0] == shared_key
+                            and time.monotonic() - _shared_station_list[2] <= _STATION_LIST_TTL_SECONDS
+                        ):
+                            self._stations = _shared_station_list[1]
+                    if self._stations is None:
+                        self._stations = await client.get_stations()
+                        now = time.monotonic()
+                        self._cache.stations_cache = (self._stations, now)
+                        if shared_key is not None:
+                            _shared_station_list = (shared_key, self._stations, now)
             return self._stations
 
     async def groups(self):

@@ -129,3 +129,30 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=1)
         self.assertEqual(run.model_stream.retries, 0)
+
+    async def test_first_chunk_timeout_allows_slow_prefill_and_retry_is_not_replayed_after_recovery(self):
+        run = ActiveRun(id="prefill", model_stream=ModelStream(idle_seconds=0.04, first_chunk_seconds=0.25))
+        middleware = StreamingModelRetryMiddleware(max_retries=1, initial_delay=0, retry_on=is_transient_error)
+
+        async def slow_prefill(request):
+            await asyncio.sleep(0.08)
+            run.publish_message(AIMessageChunk(id="a", content="已首字输出"), {})
+            return "ok"
+
+        with run.model_stream.bind(run.notify_model_retry):
+            result = await asyncio.wait_for(middleware.awrap_model_call(None, slow_prefill), timeout=1)
+        self.assertEqual(result, "ok")
+        self.assertEqual(run.model_stream.retries, 0)
+
+        run.notify_model_retry()
+        retrying_catchup = run.subscribe(catch_up=True)
+        events = []
+        while not retrying_catchup.empty():
+            events.append(retrying_catchup.get_nowait())
+        self.assertEqual(events[-1]["event"], "custom")
+        run.publish_message(AIMessageChunk(id="b", content="恢复"), {})
+        recovered_catchup = run.subscribe(catch_up=True)
+        recovered_events = []
+        while not recovered_catchup.empty():
+            recovered_events.append(recovered_catchup.get_nowait())
+        self.assertFalse(any(item["event"] == "custom" for item in recovered_events))

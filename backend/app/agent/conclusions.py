@@ -66,7 +66,7 @@ async def record_conclusions(
     stations: Annotated[list[ConclusionStation], Field(min_length=1, max_length=100)],
     runtime: ToolRuntime,
 ):
-    """为本次调查涉及的测点登记调查状态，用于测点记录和周报。和正文同时提交即可，不替代正文回答。
+    """为本次调查涉及的测点登记调查状态，用于测点记录和周报。务必与最终回答正文在同一条回复中一并提交（不要先空正文登记再另起一轮回答）。
 
     每个测点给出状态、一句话原因和结论适用的时间窗；依据由系统自动关联。只问概念或简单查数时不需要登记。
     """

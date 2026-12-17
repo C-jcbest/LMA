@@ -48,6 +48,16 @@ class DisplacementInputTests(unittest.TestCase):
         })
         self.assertEqual(window.begin_time, "2024-02-27 00:00:00")
 
+    def test_failure_artifact_resolves_begin_time_from_sample_days(self):
+        from app.agent.tool_feedback import _failure_begin_time
+        resolved = _failure_begin_time({
+            "station_name_or_uuid": STATION.station_uuid,
+            "sampling": "daily",
+            "sample_days": 7,
+            "end_time": "2024-03-05 15:00:00",
+        })
+        self.assertEqual(resolved, "2024-02-28 00:00:00")
+
     def test_schema_rejects_what_the_model_can_correct_before_any_request(self):
         DisplacementInput.model_validate({**VALID_WINDOW, 'sampling': 'daily', 'sample_times': ['03:00', '15:00']})
         for fields, message in (

@@ -401,12 +401,24 @@ const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: 
   );
 };
 
-export const EvidenceCard: FC<{ cardId: string; besideTable: boolean }> = ({ cardId, besideTable }) => {
+export const EvidenceCard: FC<{
+  cardId: string;
+  besideTable: boolean;
+  stations?: StationEvidence[];
+  steps?: InvestigationStep[];
+  numbers?: Map<string, number>;
+}> = ({ cardId, besideTable, stations: passedStations, steps: passedSteps, numbers: passedNumbers }) => {
   const messageId = useAuiState((state) => state.message.id);
   const parts = useAuiState((state) => state.message.parts);
   const { openStation, openEvidence } = useStationInspector();
-  const stations = useMemo(() => collectStations(parts), [parts]);
-  const steps = useMemo(() => buildSteps(parts, stations), [parts, stations]);
+  const fallbackStations = useMemo(() => (passedStations ? [] : collectStations(parts)), [passedStations, parts]);
+  const stations = passedStations ?? fallbackStations;
+  const fallbackSteps = useMemo(() => (passedSteps ? [] : buildSteps(parts, stations)), [passedSteps, parts, stations]);
+  const steps = passedSteps ?? fallbackSteps;
+  const numbers = useMemo(
+    () => passedNumbers ?? evidenceNumbers(parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n')),
+    [passedNumbers, parts],
+  );
 
   if (cardId === STATION_MAP_CARD) {
     return <StationMapCard stations={stations} onOpenStation={(stationId) => openStation({ messageId, stationId })} />;
@@ -417,12 +429,12 @@ export const EvidenceCard: FC<{ cardId: string; besideTable: boolean }> = ({ car
   }
   const station = stations.find((item) => item.id === step.stationId);
   const onOpen = () => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId });
-  const numbers = evidenceNumbers(parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'));
   const citationNumber = numbers.get(cardId);
   const hasEarlierCard = steps.some((candidate) => (
     hasEvidenceCard(candidate)
     && (numbers.get(candidate.evidenceId ?? '') ?? Infinity) < (citationNumber ?? Infinity)
   ));
-  const hasStationMap = stations.filter((item) => item.coordinates).length > 1;
-  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierCard && !besideTable} />;
+  const hasStationMap = stations.some((item) => Boolean(item.coordinates));
+  const isCompactAuxiliary = step.envelope?.kind === 'site_environment' || step.envelope?.kind === 'computation';
+  return <StepCard step={step} station={station} hasStationMap={hasStationMap} onOpen={onOpen} defaultExpanded={!hasEarlierCard && !besideTable && !isCompactAuxiliary} />;
 };

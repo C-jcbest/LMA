@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from app.agent.artifacts import validate_artifact_envelope
 from app.agent.station_evidence import evidence_by_station
+from app.agent.tool_inputs import DisplacementInput
 from app.agent.tool_protocol import FEEDBACK_CATEGORY, ToolInputError
 from app.business_time import business_now
 
@@ -31,6 +32,19 @@ def _known_stations(messages) -> dict[str, str]:
     return known
 
 
+def _failure_begin_time(args: dict) -> str | None:
+    if args.get("begin_time"):
+        return args["begin_time"]
+    if args.get("start_date"):
+        return args["start_date"]
+    if args.get("sample_days") is not None and args.get("end_time"):
+        try:
+            return DisplacementInput.model_validate(args).begin_time
+        except Exception:
+            return None
+    return None
+
+
 def _failure_artifact(request, result: ToolMessage) -> dict | None:
     """针对某个测点的取数失败也是依据：结论可以据此如实登记“暂无法分析”。"""
     args = request.tool_call["args"]
@@ -48,7 +62,7 @@ def _failure_artifact(request, result: ToolMessage) -> dict | None:
     return validate_artifact_envelope({
         "version": 1, "kind": "acquisition_failure", "status": "error",
         "data": {"station_uuid": identifier, "station_name": known.get(identifier, requested),
-                 "begin_time": args.get("begin_time") or args.get("start_date"),
+                 "begin_time": _failure_begin_time(args),
                  "end_time": args.get("end_time") or args.get("end_date"),
                  "message": result.text, "requested_station": requested},
         "error": {"code": "unavailable", "category": "business", "message": result.text, "retryable": False},

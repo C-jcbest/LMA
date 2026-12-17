@@ -4,11 +4,15 @@ import { MarkdownText } from '@/components/markdown-text';
 import { cn } from 'cn';
 import { cardReferenceFromHref, citedEvidenceIds, evidenceNumbers, insertEvidenceCards, type CardReference } from './evidence-cards';
 import { EvidenceCard, hasEvidenceCard } from './EvidenceCards';
-import { buildSteps, collectStations, findCitedTool, splitAnswerParts, type InvestigationStep } from './investigation';
+import { buildSteps, collectStations, findCitedTool, splitAnswerParts, type InvestigationStep, type StationEvidence } from './investigation';
 import { observationKey } from './timeline';
 import { useStationInspector } from './StationInspectorContext';
 
-const EvidenceContext = createContext<{ steps: InvestigationStep[]; numbers: Map<string, number> }>({ steps: [], numbers: new Map() });
+const EvidenceContext = createContext<{
+  stations: StationEvidence[];
+  steps: InvestigationStep[];
+  numbers: Map<string, number>;
+}>({ stations: [], steps: [], numbers: new Map() });
 
 const PriorCitation: FC<{ id: string; number: number }> = ({ id, number }) => {
   const { openEvidence, selection } = useStationInspector();
@@ -74,9 +78,18 @@ const cardReferenceOfParagraph = (children: ReactNode): CardReference | null => 
 };
 
 const Paragraph: FC<ComponentProps<'p'>> = ({ className, children, ...props }) => {
+  const { stations, steps, numbers } = useContext(EvidenceContext);
   const card = cardReferenceOfParagraph(children);
   if (card !== null) {
-    return <EvidenceCard cardId={card.cardId} besideTable={card.besideTable} />;
+    return (
+      <EvidenceCard
+        cardId={card.cardId}
+        besideTable={card.besideTable}
+        stations={stations}
+        steps={steps}
+        numbers={numbers}
+      />
+    );
   }
   return <p className={cn('aui-md-p my-4 leading-7 first:mt-0 last:mb-0', className)} {...props}>{children}</p>;
 };
@@ -103,9 +116,10 @@ export const EvidenceMarkdown: FC = () => {
     [parts, foldedIndexes],
   );
   const context = useMemo(() => ({
+    stations,
     steps,
     numbers: evidenceNumbers(visibleTexts.map((item) => item.text).join('\n\n')),
-  }), [visibleTexts, steps]);
+  }), [visibleTexts, stations, steps]);
 
   const earlierTexts = visibleTexts
     .filter((item) => (partIndex >= 0 ? item.index < partIndex : item.text !== text))
@@ -113,7 +127,6 @@ export const EvidenceMarkdown: FC = () => {
   const cardKey = useMemo(() => {
     const cards = steps.filter((step) => hasEvidenceCard(step) && context.numbers.has(step.evidenceId!))
       .sort((a, b) => context.numbers.get(a.evidenceId!)! - context.numbers.get(b.evidenceId!)!);
-    const hasChart = cards.some((step) => step.envelope?.kind === 'gnss_series');
     const seen = new Set<string>();
     return cards.filter(({ envelope }) => {
       if (envelope?.kind === 'gnss_series') {
@@ -121,13 +134,12 @@ export const EvidenceMarkdown: FC = () => {
         if (seen.has(key)) return false;
         seen.add(key);
       }
-      // 计算与场地仍可从原文的引用直接进入。
-      return !hasChart || (envelope?.kind !== 'computation' && envelope?.kind !== 'site_environment');
+      return true;
     }).map((step) => step.evidenceId).join();
   }, [steps, context.numbers]);
   const alreadyShownKey = earlierTexts.flatMap(citedEvidenceIds).join();
   const isFirstAnswerPart = partIndex >= 0 ? partIndex === firstAnswerTextIndex : earlierTexts.length === 0;
-  const includeStationMap = !isRunning && isFirstAnswerPart && stations.filter((item) => item.coordinates).length > 1;
+  const includeStationMap = !isRunning && isFirstAnswerPart && stations.some((item) => Boolean(item.coordinates));
 
   const preprocess = useCallback(
     (markdown: string) => insertEvidenceCards(markdown, {

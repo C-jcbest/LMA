@@ -248,12 +248,77 @@ export interface InvestigationStep {
   state: StepState;
   label: string;
   detail?: string;
+  summary?: string;
   notice?: string;
   stationName?: string;
   stationId?: string;
   inlineEnvelope?: ToolArtifactEnvelope;
   envelope?: ToolArtifactEnvelope;
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const safeLabel = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || UUID_PATTERN.test(trimmed)) return undefined;
+  return trimmed;
+};
+
+const runningStepDetail = (toolName: string, args: unknown): string | undefined => {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  if (toolName === 'get_displacement') {
+    const station = safeLabel(record.station_name_or_uuid);
+    const parts: string[] = [];
+    if (station) parts.push(station);
+    const days = typeof record.sample_days === 'number' && Number.isFinite(record.sample_days) ? record.sample_days : undefined;
+    const sampling = record.sampling === 'daily' ? '日' : '小时';
+    if (days !== undefined) {
+      parts.push(`近 ${days} 天${sampling}`);
+    } else if (typeof record.begin_time === 'string' && typeof record.end_time === 'string') {
+      parts.push(formatDateRange(record.begin_time, record.end_time));
+    }
+    if (Array.isArray(record.compare_stations) && record.compare_stations.length > 0) {
+      parts.push(`对比 ${record.compare_stations.length} 站`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : undefined;
+  }
+  if (toolName === 'query_weather') {
+    const station = safeLabel(record.station_name_or_uuid);
+    const range = typeof record.start_date === 'string' && typeof record.end_date === 'string'
+      ? formatDateRange(record.start_date, record.end_date)
+      : undefined;
+    return [station, range].filter(Boolean).join(' · ') || undefined;
+  }
+  if (toolName === 'inspect_site_environment' || toolName === 'review_deformation_intervals') {
+    return safeLabel(record.station_name_or_uuid);
+  }
+  if (toolName === 'compute') {
+    return safeLabel(record.description);
+  }
+  if (toolName === 'find_stations') {
+    return safeLabel(record.group_name) ?? safeLabel(record.station_name);
+  }
+  return undefined;
+};
+
+const stepSummary = (envelope: ToolArtifactEnvelope): string | undefined => {
+  if (envelope.kind !== 'gnss_series' || envelope.data.points.length === 0) return undefined;
+  const labels = { n: '北向', e: '东向', u: '垂直' } as const;
+  let best: { axis: string; value: number } | undefined;
+  for (const [axis, label] of Object.entries(labels)) {
+    const value = envelope.data.features?.[axis]?.net_change_mm;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      if (!best || Math.abs(value) > Math.abs(best.value)) {
+        best = { axis: label, value };
+      }
+    }
+  }
+  if (!best) return `${envelope.data.points.length} 点`;
+  const sign = best.value > 0 ? '+' : '';
+  return `${best.axis} ${sign}${best.value.toFixed(1)} mm`;
+};
 
 const shortDate = (value: string) => value.slice(5, 10);
 
@@ -361,7 +426,8 @@ export function buildSteps(
       envelope,
       state,
       label,
-      detail: envelope ? stepDetail(envelope) : undefined,
+      detail: envelope ? stepDetail(envelope) : (state === 'running' ? runningStepDetail(part.toolName, part.args) : undefined),
+      summary: state === 'complete' && envelope ? stepSummary(envelope) : undefined,
       notice: isEmpty ? presentation.emptyNotice || undefined : undefined,
       stationName,
       stationId,
@@ -605,6 +671,57 @@ export function investigationReport(parts: readonly PartState[], history: readon
   }
   const evidenceStations = collectStations([...numbers.keys()].map((id) => sources.get(id)!));
   return { body, cited, stations, evidenceStations, sources: sourcesText, hasMissingEvidence: ids.size !== cited.length, markdown: sections.join('\n\n') };
+}
+
+export interface FollowUpSuggestion {
+  label: string;
+  question: string;
+}
+
+export function deriveFollowUpSuggestions(parts: readonly PartState[]): FollowUpSuggestion[] {
+  const stations = collectStations(parts);
+  if (stations.length === 0) return [];
+  const primary = stations[0]!;
+  const hasWeather = stations.some((station) => station.weather.length > 0);
+  const hasSite = stations.some((station) => station.site.length > 0);
+  const hasPeerComparison = stations.length > 1 || primary.series.some((item) => Boolean(item.data.comparisons?.common_period));
+  const hasLongReview = parts.some((part) => part.type === 'tool-call' && part.toolName === 'review_deformation_intervals');
+  const suggestions: FollowUpSuggestion[] = [];
+
+  if (primary.series.length > 0 && !hasWeather && !hasSite) {
+    suggestions.push({
+      label: `核查 ${primary.name} 降雨与地形坡向`,
+      question: `结合同期降雨和场地地形坡向，分析 ${primary.name} 位移变化的可能成因。`,
+    });
+  } else {
+    if (!hasWeather && primary.series.length > 0) {
+      suggestions.push({
+        label: `查 ${primary.name} 同期降雨`,
+        question: `查询 ${primary.name} 同期历史降雨及强降雨前后速率变化。`,
+      });
+    }
+    if (!hasSite && primary.coordinates) {
+      suggestions.push({
+        label: `看 ${primary.name} 地形坡向与地质`,
+        question: `核查 ${primary.name} 的地形坡向与地质背景，对比水平位移方向是否顺坡。`,
+      });
+    }
+  }
+  const hasKnownEmptyGroup = primary.series.length > 0
+    && primary.series.every((item) => Array.isArray(item.data.location?.group_stations) && item.data.location.group_stations.length === 0);
+  if (primary.series.length > 0 && !hasPeerComparison && !hasKnownEmptyGroup) {
+    suggestions.push({
+      label: `对比同组测点是否同步`,
+      question: `对比 ${primary.name} 与同组移动站近期的共同有效时段变化，排查是否存在共同影响。`,
+    });
+  }
+  if (primary.series.length > 0 && !hasLongReview && suggestions.length < 3) {
+    suggestions.push({
+      label: `回溯近两年活动区间`,
+      question: `回溯 ${primary.name} 近两年的形变活动区间，说明可评估范围和限制。`,
+    });
+  }
+  return suggestions.slice(0, 3);
 }
 
 export function answerToMarkdown(parts: readonly PartState[]): string {

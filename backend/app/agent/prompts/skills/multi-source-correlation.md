@@ -1,7 +1,7 @@
 ---
 id: multi-source-correlation
 name: 降雨和场地关联
-triggers: [天气, 雨, 地形, 坡向, 地质, 诱因]
+triggers: [天气, 雨, 地形, 坡向, 地质, 诱因, 为什么, 原因, 成因, 解释, 机制, 诱发]
 recommended_tools: [query_weather, inspect_site_environment]
 priority: 50
 ---

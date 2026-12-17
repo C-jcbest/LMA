@@ -12,6 +12,7 @@ import {
   InvestigationProcess,
 } from "@/features/monitoring/InvestigationProcess";
 import { ConclusionsFallback, AnswerActions } from "@/features/monitoring/InvestigationReport";
+import { FollowUpSuggestions } from "@/features/monitoring/FollowUpSuggestions";
 import { useStationInspector } from "@/features/monitoring/StationInspectorContext";
 import { cn } from 'cn';
 import { useNavigation } from "@/app/navigation";
@@ -420,6 +421,7 @@ const AssistantMessage: FC = () => {
           onTogglePrevious={() => setShowPrevious((open) => !open)}
         />
       </div>
+      <FollowUpSuggestions />
     </MessagePrimitive.Root>
   );
 };

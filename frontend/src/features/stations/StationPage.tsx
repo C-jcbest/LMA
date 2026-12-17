@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useRef, useState, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, Maximize2, Minimize2, PlusIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, MapPinIcon, Maximize2, Minimize2, PlusIcon, XIcon } from 'lucide-react';
 import { PanelResizeHandle, usePanelResize } from '@/components/ui/panel-resize-handle';
 import { useNavigation } from '@/app/navigation';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
@@ -10,6 +10,7 @@ import { StationConversation } from './StationConversation';
 import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { Segmented } from '@/components/ui/segmented';
@@ -24,6 +25,7 @@ import { useStationInspector } from '@/features/monitoring/StationInspectorConte
 import { StatusDot } from '@/features/monitoring/status';
 import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, peerSeriesFor, type DailyRainfall, type PeerSeries } from '@/features/monitoring/timeline';
 import { RainEvents } from '@/features/monitoring/RainEvents';
+import type { MapStation, ReferenceStation } from '@/features/monitoring/StationMap';
 import type { ChartRange, ChartSelection } from '@/features/monitoring/TimelineChart';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from 'cn';
@@ -32,6 +34,7 @@ import type { InspectionStation, ScreeningFinding, StationRecord, StationWindow,
 import type { GnssArtifactData, RainEvent } from '@/types/envelope';
 
 const TimelineChart = lazy(() => import('@/features/monitoring/TimelineChart'));
+const StationMap = lazy(() => import('@/features/monitoring/StationMap'));
 
 const seriesDateRange = (data: GnssArtifactData) => {
   const start = chartClock(chartMillis(data.begin_time)).slice(0, 10);
@@ -367,7 +370,7 @@ function retryStationRequest(failures: number, error: Error) {
 export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningChange: (running: boolean) => void }> = ({ stationUuid, active, onRunningChange }) => {
   const client = useLmaClient();
   const globalAui = useAui();
-  const { goStations, returnFromStation, resultAnchor: recordAnchor, showStationResult: setRecordAnchor } = useNavigation();
+  const { goStations, openStation, returnFromStation, resultAnchor: recordAnchor, showStationResult: setRecordAnchor } = useNavigation();
   const { latest, reload: reloadInspection } = useInspection();
   const isSideBySide = useMediaQuery('(min-width: 1100px)');
   const queryClient = useQueryClient();
@@ -381,6 +384,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   };
   const [isEditingRange, setIsEditingRange] = useState(false);
   const [showPeers, setShowPeers] = useState(false);
+  const [showLocationMap, setShowLocationMap] = useState(false);
   const timelineQuery = useQuery({
     queryKey: ['station-timeline', stationUuid, timeWindow],
     queryFn: ({ signal }) => client.getStationTimeline(stationUuid, timeWindow, signal),
@@ -420,8 +424,17 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   };
 
   const directoryQuery = useQuery({ queryKey: ['stations'], queryFn: ({ signal }) => client.listStations(signal) });
-  const self = directoryQuery.data?.find((station) => station.station_uuid === stationUuid);
-  const groupPeers = (directoryQuery.data ?? []).filter((station) => (
+  const directory = directoryQuery.data ?? [];
+  const self = directory.find((station) => station.station_uuid === stationUuid);
+  const sameGroupStations = useMemo(
+    () => (self ? directory.filter((station) => station.group_name === self.group_name) : []),
+    [directory, self],
+  );
+  const siblingOrder = sameGroupStations.length > 1 ? sameGroupStations : directory;
+  const siblingIndex = siblingOrder.findIndex((station) => station.station_uuid === stationUuid);
+  const prevSibling = siblingIndex > 0 ? siblingOrder[siblingIndex - 1] : undefined;
+  const nextSibling = siblingIndex >= 0 && siblingIndex < siblingOrder.length - 1 ? siblingOrder[siblingIndex + 1] : undefined;
+  const groupPeers = directory.filter((station) => (
     self !== undefined && station.group_name === self.group_name && station.station_uuid !== stationUuid
     && Boolean(station.station_type?.startsWith('移动站'))
   ));
@@ -433,6 +446,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
       staleTime: 5 * 60 * 1000,
     })),
   });
+  const isPeersLoading = showPeers && peerQueries.some((query) => query.isFetching && !query.data);
   const peerDataKey = peerQueries.map((query) => query.dataUpdatedAt).join();
   const peerSeries = useMemo(() => {
     const data = timelineQuery.data?.series;
@@ -472,6 +486,44 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     setChatMode('split');
   };
 
+  const hasCoordinates = self?.latitude != null && self?.longitude != null;
+  const stationMapData = useMemo(() => {
+    if (!self || self.latitude == null || self.longitude == null) return null;
+    const north = inspection?.metrics?.net_change_mm?.n;
+    const east = inspection?.metrics?.net_change_mm?.e;
+    const hasHorizontal = typeof north === 'number' && typeof east === 'number';
+    const status = inspection?.last_conclusion?.status ?? inspection?.screening ?? null;
+    const colorMap: Record<string, string> = {
+      需人工复核: '--status-critical',
+      建议调查: '--status-attention',
+      持续关注: '--status-attention',
+      未见明显变化: '--status-normal',
+    };
+    const primary: MapStation = {
+      id: self.station_uuid,
+      name: self.station_name,
+      stationType: self.station_type,
+      latitude: self.latitude,
+      longitude: self.longitude,
+      northMillimeters: hasHorizontal ? north : null,
+      eastMillimeters: hasHorizontal ? east : null,
+      period: '90 天水平变化',
+      status: status ? investigationStatusLabel(status) : null,
+      reason: inspection?.last_conclusion?.reason ?? null,
+      colorToken: (status && colorMap[status]) || '--status-unknown',
+    };
+    const references: ReferenceStation[] = sameGroupStations
+      .filter((peer) => peer.station_uuid !== self.station_uuid && peer.latitude != null && peer.longitude != null)
+      .map((peer) => ({
+        id: peer.station_uuid,
+        name: peer.station_name,
+        stationType: peer.station_type,
+        latitude: peer.latitude!,
+        longitude: peer.longitude!,
+      }));
+    return { stations: [primary], references };
+  }, [self, inspection, sameGroupStations]);
+
   const hasDisplacementSeries = !timeline || timeline.series !== null;
   const dataPanel = (conversationReady: boolean) => (
     <section aria-label="测点数据" className="h-full min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
@@ -487,34 +539,70 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               <StatusDot status={inspection.screening} />{investigationStatusLabel(inspection.screening)}
             </span>
           )}
-          {hasDisplacementSeries && (
-            <div className={cn('flex flex-wrap items-center gap-2', isSideBySide && 'ms-auto')}>
-              {groupPeers.length > 0 && (
-                <Toggle size="sm" variant="outline" pressed={showPeers} onPressedChange={setShowPeers}>同组对比</Toggle>
-              )}
-              <div className="flex items-center gap-1">
-                <Segmented
-                  label="时间范围"
-                  value={'days' in timeWindow && !isEditingRange ? String(timeWindow.days) : ''}
-                  options={WINDOW_OPTIONS}
-                  onValueChange={(value) => {
-                    setIsEditingRange(false);
-                    setTimeWindow({ days: Number(value) as TimelineDays });
-                  }}
-                />
+          <div className="ms-auto flex shrink-0 items-center gap-1.5">
+            {siblingOrder.length > 1 && (
+              <div className="hidden items-center sm:flex">
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  aria-expanded={isEditingRange}
-                  className={cn('px-2.5 font-normal', isEditingRange || 'begin' in timeWindow ? 'bg-muted' : 'text-muted-foreground')}
-                  onClick={() => setIsEditingRange((editing) => !editing)}
-                >自定义</Button>
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  disabled={!prevSibling}
+                  title={prevSibling ? `上一站：${prevSibling.station_name}` : '已是第一站'}
+                  aria-label="上一站"
+                  onClick={() => prevSibling && openStation(prevSibling.station_uuid)}
+                >
+                  <ChevronLeftIcon className="size-4" />
+                </Button>
+                <span className="px-1 text-xs text-muted-foreground tabular-nums">
+                  {siblingIndex + 1}/{siblingOrder.length}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  disabled={!nextSibling}
+                  title={nextSibling ? `下一站：${nextSibling.station_name}` : '已是最后一站'}
+                  aria-label="下一站"
+                  onClick={() => nextSibling && openStation(nextSibling.station_uuid)}
+                >
+                  <ChevronRightIcon className="size-4" />
+                </Button>
               </div>
-            </div>
-          )}
-          {isSideBySide && chatMode === 'closed' && <Button variant="outline" size="sm" className={cn(!hasDisplacementSeries && 'ms-auto')} onClick={showChat}>AI 调查</Button>}
+            )}
+            {isSideBySide && chatMode === 'closed' && <Button variant="outline" size="sm" onClick={showChat}>AI 调查</Button>}
+          </div>
         </div>
+        {hasDisplacementSeries && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              <Segmented
+                label="时间范围"
+                value={'days' in timeWindow && !isEditingRange ? String(timeWindow.days) : ''}
+                options={WINDOW_OPTIONS}
+                onValueChange={(value) => {
+                  setIsEditingRange(false);
+                  setTimeWindow({ days: Number(value) as TimelineDays });
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={isEditingRange}
+                className={cn('px-2.5 font-normal', isEditingRange || 'begin' in timeWindow ? 'bg-muted' : 'text-muted-foreground')}
+                onClick={() => setIsEditingRange((editing) => !editing)}
+              >自定义</Button>
+            </div>
+            {groupPeers.length > 0 && (
+              <Toggle size="sm" variant="outline" pressed={showPeers} onPressedChange={setShowPeers} className="gap-1.5">
+                {isPeersLoading && <Loader2Icon className="size-3.5 animate-spin" aria-hidden />}
+                同组对比
+              </Toggle>
+            )}
+          </div>
+        )}
         {hasDisplacementSeries && isEditingRange && (
           <CustomRangeForm
             initial={'begin' in timeWindow ? timeWindow : undefined}
@@ -599,6 +687,34 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
             </div>
           )}
         </div>
+
+        {hasCoordinates && stationMapData && active && (
+          <Collapsible open={showLocationMap} onOpenChange={setShowLocationMap} className="mt-7 rounded-lg bg-muted/40">
+            <CollapsibleTrigger className="group/map flex min-h-10 w-full items-center gap-2 px-3 text-start text-sm font-medium text-foreground/90 transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+              <MapPinIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="shrink-0">位置与同组分布</span>
+              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground tabular-nums">
+                {self!.latitude!.toFixed(4)}, {self!.longitude!.toFixed(4)}
+              </span>
+              <ChevronDownIcon className="ms-auto size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=closed]/map:-rotate-90" aria-hidden />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="border-t border-border/60">
+              {showLocationMap && (
+                <ErrorBoundary fallbackTitle="地图渲染异常">
+                  <Suspense fallback={<Skeleton className="h-72 w-full rounded-none" />}>
+                    <StationMap
+                      stations={stationMapData.stations}
+                      references={stationMapData.references}
+                      onSelect={openStation}
+                      selectLabel="打开测点 →"
+                      framed={false}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        )}
 
         {timeline && (
           <div className="mt-9">

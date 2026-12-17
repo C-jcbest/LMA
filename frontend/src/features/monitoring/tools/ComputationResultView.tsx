@@ -141,7 +141,43 @@ function PeriodTable({ data, caption }: { data: NonNullable<ReturnType<typeof ob
   );
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+const RANGE_IN_TEXT = /(\d{4}-\d{2}-\d{2})\s*(?:~|～|至|到|--|—|–)\s*(\d{4}-\d{2}-\d{2})/;
+const START_COL = /^(?:起|开始|起始|起始日期|开始日期|开始时间|start|begin)/i;
+const END_COL = /^(?:止|结束|截止|结束日期|截止日期|结束时间|end)/i;
+
+function rowDateRange(columns: string[], row: unknown[]): { start: number; end: number; label: string } | null {
+  let from: string | undefined;
+  let to: string | undefined;
+  const startIdx = columns.findIndex((col) => START_COL.test(col.trim()));
+  const endIdx = columns.findIndex((col) => END_COL.test(col.trim()));
+  if (startIdx >= 0 && endIdx >= 0 && startIdx !== endIdx) {
+    const rawFrom = row[startIdx];
+    const rawTo = row[endIdx];
+    if (typeof rawFrom === 'string' && typeof rawTo === 'string' && ISO_DAY.test(rawFrom) && ISO_DAY.test(rawTo)) {
+      from = rawFrom.slice(0, 10);
+      to = rawTo.slice(0, 10);
+    }
+  }
+  if (!from || !to) {
+    const first = row[0];
+    if (typeof first === 'string') {
+      const matched = RANGE_IN_TEXT.exec(first);
+      if (matched) {
+        from = matched[1];
+        to = matched[2];
+      }
+    }
+  }
+  if (!from || !to) return null;
+  const start = chartMillis(from);
+  const last = chartMillis(to);
+  if (!Number.isFinite(start) || !Number.isFinite(last) || last < start) return null;
+  return { start, end: chartDay(last).end, label: `${from} – ${to}` };
+}
+
 const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; caption?: string }> = ({ columns, rows, total, caption }) => {
+  const actionFor = useContext(PeriodContext);
   const periods = observationPeriods(columns, rows);
   if (periods && !(total && total > rows.length)) {
     return <PeriodTable data={periods} caption={caption} />;
@@ -150,20 +186,36 @@ const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; ca
     <div className="space-y-1.5">
       {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
       <div className="max-h-96 overflow-auto rounded-md border">
-        <Table containerClassName="overflow-visible" className="text-xs sm:text-[13px] [&_td]:px-1 [&_th]:px-1 sm:[&_td]:px-2 sm:[&_th]:px-2 [&_td:not(:first-child)]:text-right [&_th:not(:first-child)]:text-right">
+        <Table containerClassName="overflow-visible" className="text-xs sm:text-sm [&_td]:px-1.5 [&_th]:px-1.5 sm:[&_td]:px-2.5 sm:[&_th]:px-2.5 [&_td:not(:first-child)]:text-right [&_th:not(:first-child)]:text-right">
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>{columns.map((column, index) => <TableHead key={index} scope="col">{formatLabel(column)}</TableHead>)}</TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((row, index) => (
+            {rows.map((row, index) => {
+              const range = actionFor ? rowDateRange(columns, row) : null;
+              const open = range ? actionFor?.(range.start, range.end) : undefined;
+              return (
               <TableRow key={index}>
                 {row.map((cell, cellIndex) => (
                   <TableCell key={cellIndex} className={cellIndex === 0 ? 'whitespace-nowrap text-muted-foreground' : 'whitespace-nowrap tabular-nums'}>
-                    {cellIndex === 0 && typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)}
+                    {cellIndex === 0 && open && range ? (
+                      <button
+                        type="button"
+                        onClick={open}
+                        aria-label={`查看曲线 ${range.label}`}
+                        className="inline-flex items-center gap-1 text-left text-foreground hover:underline"
+                      >
+                        <span>{typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)}</span>
+                        <ChartNoAxesCombinedIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      </button>
+                    ) : (
+                      cellIndex === 0 && typeof cell === 'string' ? formatLabel(cell) : formatCell(cell)
+                    )}
                   </TableCell>
                 ))}
               </TableRow>
-            ))}
+              );
+            })}
           </TableBody>
         </Table>
         {total !== undefined && Number.isFinite(total) && total > rows.length && (
@@ -248,7 +300,7 @@ export const ComputationResultView: FC<{ data: ComputationArtifactData; actionFo
     <PeriodContext.Provider value={actionFor}>
       <ResultValue value={data.result} />
     </PeriodContext.Provider>
-    {data.truncated && <p className="text-xs text-muted-foreground">结果较长，已截取前 200 行。</p>}
+    {data.truncated && <p className="text-xs text-muted-foreground">结果较长，已按上限截取部分内容。</p>}
     {data.inputs.length > 0 && (
       <p className="text-xs text-muted-foreground">数据：{data.inputs.map((input) => input.description).join('；')}</p>
     )}

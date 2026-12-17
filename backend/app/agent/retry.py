@@ -26,10 +26,11 @@ def is_transient_error(exc: BaseException) -> bool:
 
 
 class ModelStream:
-    """一次调查同时只有一个主模型请求，按实际收到的模型片段检测停顿。"""
+    """一次调查同时只有一个主模型请求，区分首包等待与流中片段停顿。"""
 
-    def __init__(self, idle_seconds: float = 15):
+    def __init__(self, idle_seconds: float = 15, *, first_chunk_seconds: float | None = None):
         self.idle_seconds = idle_seconds
+        self.first_chunk_seconds = idle_seconds if first_chunk_seconds is None else first_chunk_seconds
         self.stopped = False
         self.retries = 0
         self._deadline: asyncio.Timeout | None = None
@@ -64,11 +65,12 @@ class ModelStream:
             raise asyncio.CancelledError
         if retry:
             self.retries += 1
-            self._on_retry()
+            if self._on_retry is not None:
+                self._on_retry()
         self._task = asyncio.current_task()
         self._visible_output = False
         try:
-            async with asyncio.timeout(self.idle_seconds) as deadline:
+            async with asyncio.timeout(self.first_chunk_seconds) as deadline:
                 self._deadline = deadline
                 return await handler(request)
         except Exception as error:
@@ -76,7 +78,7 @@ class ModelStream:
                 raise asyncio.CancelledError from error
             # 已发出的正文或工具参数不能在同一条流里重放。
             if self._visible_output and is_transient_error(error):
-                raise RuntimeError("模型输出中断，保留已发送的内容") from error
+                raise RuntimeError("模型输出中断，已保留已完成步骤") from error
             raise
         finally:
             self._deadline = None

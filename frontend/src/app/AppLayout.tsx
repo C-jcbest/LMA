@@ -1,7 +1,7 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { useAuiEvent, useAuiState } from '@assistant-ui/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ActivityIcon, ListIcon, Mountain, PanelLeftClose, PanelLeftOpen, PlusIcon, Settings, SunIcon, type LucideIcon } from 'lucide-react';
+import { ActivityIcon, ListIcon, Mountain, PanelLeftClose, PanelLeftOpen, PlusIcon, SearchIcon, Settings, SunIcon, type LucideIcon } from 'lucide-react';
 import { motion } from 'motion/react';
 import { ThreadList, ThreadListLoadError } from '@/components/assistant-ui/elements/thread-list.aui';
 import { Thread } from '@/components/assistant-ui/elements/thread.aui';
@@ -16,6 +16,7 @@ import {
   useStationInspector,
 } from '@/features/monitoring/StationInspectorContext';
 import { RecordsPage } from '@/features/records/RecordsPage';
+import { CommandPalette } from '@/features/navigation/CommandPalette';
 import { SessionConclusionsProvider } from '@/features/records/SessionConclusions';
 import { SettingsMenu, type SettingsMenuActions } from '@/features/settings/SettingsMenu';
 import { StationPage } from '@/features/stations/StationPage';
@@ -36,6 +37,7 @@ interface SidebarProps extends AppLayoutProps {
   onClose: () => void;
   closeLabel: string;
   onNavigate?: () => void;
+  onOpenSearch?: () => void;
 }
 
 const NavigationItem: React.FC<{
@@ -93,7 +95,7 @@ function usePageEntries(): PageEntry[] {
   ];
 }
 
-const NavigationRail = forwardRef<HTMLButtonElement, SettingsMenuActions & { expandLabel: string; onExpand: () => void; hidden?: boolean }>(({ expandLabel, onExpand, onOpenSettings, onLogout, hidden = false }, expandButtonRef) => {
+const NavigationRail = forwardRef<HTMLButtonElement, SettingsMenuActions & { expandLabel: string; onExpand: () => void; onOpenSearch?: () => void; hidden?: boolean }>(({ expandLabel, onExpand, onOpenSearch, onOpenSettings, onLogout, hidden = false }, expandButtonRef) => {
   const entries = usePageEntries();
   return (
     <nav
@@ -104,9 +106,15 @@ const NavigationRail = forwardRef<HTMLButtonElement, SettingsMenuActions & { exp
       className="rail-inner flex h-full flex-col items-center gap-0.5 bg-sidebar pt-[max(0.5rem,env(safe-area-inset-top))]"
     >
       <Button ref={expandButtonRef} type="button" variant="ghost" size="icon" onClick={onExpand} aria-label={expandLabel} title={expandLabel}
-        className="mb-2 text-muted-foreground hover:text-foreground">
+        className="mb-1 text-muted-foreground hover:text-foreground">
         <PanelLeftOpen className="size-4" />
       </Button>
+      {onOpenSearch && (
+        <Button type="button" variant="ghost" size="icon" onClick={onOpenSearch} aria-label="快速跳转" title="快速跳转 (Ctrl+K)"
+          className="mb-1 text-muted-foreground hover:text-foreground">
+          <SearchIcon className="size-4" />
+        </Button>
+      )}
       {entries.map(({ icon: Icon, label, isCurrent, badge, open }) => (
         <button key={label} type="button" onClick={open} aria-label={label} title={label} aria-current={isCurrent ? 'page' : undefined}
           className={cn(
@@ -140,7 +148,7 @@ const NavigationRail = forwardRef<HTMLButtonElement, SettingsMenuActions & { exp
 });
 NavigationRail.displayName = 'NavigationRail';
 
-const Sidebar: React.FC<SidebarProps & { indicatorGroup?: string }> = ({ onClose, closeLabel, onNavigate, onOpenSettings, onLogout, indicatorGroup }) => {
+const Sidebar: React.FC<SidebarProps & { indicatorGroup?: string }> = ({ onClose, closeLabel, onNavigate, onOpenSearch, onOpenSettings, onLogout, indicatorGroup }) => {
   const { showConversation } = useNavigation();
   const entries = usePageEntries();
 
@@ -156,17 +164,32 @@ const Sidebar: React.FC<SidebarProps & { indicatorGroup?: string }> = ({ onClose
           <Mountain className="size-5" aria-hidden />
           <span className="text-sm font-semibold">LMA Monitor</span>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onClose}
-          className="text-muted-foreground hover:text-foreground"
-          title={closeLabel}
-          aria-label={closeLabel}
-        >
-          <PanelLeftClose className="size-4" />
-        </Button>
+        <div className="flex items-center gap-0.5">
+          {onOpenSearch && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={go(onOpenSearch)}
+              className="text-muted-foreground hover:text-foreground"
+              title="快速跳转 (Ctrl+K)"
+              aria-label="快速跳转"
+            >
+              <SearchIcon className="size-4" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            className="text-muted-foreground hover:text-foreground"
+            title={closeLabel}
+            aria-label={closeLabel}
+          >
+            <PanelLeftClose className="size-4" />
+          </Button>
+        </div>
       </div>
       <nav aria-label="页面" className="shrink-0 space-y-0.5 px-2">
         {entries.map(({ icon, label, isCurrent, badge, open }) => (
@@ -256,6 +279,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
     }
   });
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [homeDraft, setHomeDraft] = useState('');
   const [runningStations, setRunningStations] = useState<ReadonlySet<string>>(new Set());
   const visibleStation = page === 'station' ? stationUuid : null;
@@ -341,6 +365,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
               indicatorGroup="docked-nav-pill"
               onClose={() => setSidebarCollapsed(true)}
               closeLabel="折叠侧边栏"
+              onOpenSearch={() => setIsCommandOpen(true)}
               onOpenSettings={openSettings}
               onLogout={onLogout}
             />
@@ -349,6 +374,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
             ref={navigationButtonRef}
             hidden={isSidebarDocked}
             expandLabel={navigationLabel}
+            onOpenSearch={() => setIsCommandOpen(true)}
             onOpenSettings={openSettings}
             onLogout={onLogout}
             onExpand={() => {
@@ -388,6 +414,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
               onClose={() => setIsDrawerOpen(false)}
               closeLabel="关闭导航"
               onNavigate={() => setIsDrawerOpen(false)}
+              onOpenSearch={() => setIsCommandOpen(true)}
               onOpenSettings={openSettings}
               onLogout={onLogout}
             />
@@ -442,6 +469,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
       </main>
 
       <StationInspector />
+      <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} />
     </div>
   );
 };

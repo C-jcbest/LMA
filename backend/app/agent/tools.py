@@ -1,12 +1,14 @@
 """测点与位移工具：按问题取数，返回模型可直接使用的特征；逐点数据按需提供。"""
 
 import asyncio
+from datetime import datetime, timedelta
 
 from langchain_core.tools import tool
 
 from app.agent.numerical import common_period_features, compare_windows, horizontal_direction, window_features
 from app.agent.tool_inputs import DisplacementInput, FindStationsInput
 from app.agent.tool_protocol import ToolInputError, tool_result
+from app.business_time import TIME_FORMAT
 from app.config import get_settings
 from app.monitoring_data import (
     BASE_STATION_NOTE,
@@ -88,39 +90,20 @@ async def get_displacement(
 ):
     """查询移动站任意时间窗的 GNSS 位移，并直接给出数值特征。
 
-    这些特征由本系统根据平台观测计算，不是监测平台给出的判定。位移单位 mm，速率 mm/day，缺失值为 null 或省略，不是 0。
-    可直接按测点名并行查不同时间窗。可选分段比较速率（split_time）或按共同有效时刻对比其他移动站（compare_stations）。
-    单站趋势使用本站特征。需要区分共同干扰与局部变化时再选取参照。
+    特征由本系统根据平台观测计算，非平台判定。位移单位 mm，速率 mm/day，缺失值为 null 或省略（不是 0）。
+    可按测点名并行查多个时间窗；支持 split_time 分段比速率、compare_stations 按共同有效时刻对比移动站。
 
-    结果字段：
-    - reference_m：获取时平台登记的固定参考坐标（m），平台不提供变更历史；为 null 的方向累计偏移未知。
-    - quality：按请求采样日历统计到当前时间（evaluated_until 为实际统计终点，未来时刻不算缺测），
-      expected_samples 应采数，unavailable_samples 为三向均不可用的时刻数，等于坐标不相容排除数
-      coordinate_excluded_samples 加其余缺测数 missing_samples。gaps 和各方向 missing 均已包含坐标排除，
-      不重复相加。坐标异常记录的总条数可能含日历外记录。
-    - features 按方向（n 北向、e 东向、u 垂向、h 水平合成、d 三维合成）给出：
-      count 有效点数；effective_span_hours 首末有效点跨度；
-      cum_start_mm / cum_end_mm 窗口首末点相对固定参考的累计偏移；net_change_mm 窗口末点减首点；
-      robust_slope_mm_day Theil–Sen 鲁棒速率；trend_supported 样本数、跨度与完整度是否足以把速率当作趋势，
-      为 false 时速率只是描述；residual_noise_mm 去趋势后残差的稳健离散，只描述本窗波动，不是仪器精度；
-      max_step_mm 相邻采样间最大单步变化的绝对值；gap_crossing_count 跨越缺测的相邻间隔数，这些间隔不计入单步；
-      event_count 候选跳变总数（单步明显超出本窗噪声），events 只列前 5 个，level_shift_mm 为其中最大候选的偏移。
-    - events 中每个候选跳变：time 跳后首点时刻；step_mm 该单步变化；
-      以下偏移都是相对跳前水平（跳前至多 6 个连续点的中位数）的差值，与累计偏移无关：
-      level_shift_mm 跳后首点的偏移；followup_shifts_mm 跳后至多 5 个连续观测各自的偏移；
-      tail_shift_mm 跳后连续段（到缺测或下一个候选为止）末尾 3 点中位数的偏移，跳后不足 3 点时省略；
-      observed_until 跳后连续段的最后时刻；held_until / held_hours 跳后各点与跳后首点之差保持在容差内
-      （3 倍噪声与偏移 20% 中的较大者）的最后时刻与时长；later_gap_count 跳后到窗口末尾的缺测段数。
-      是维持、回落还是继续变化，据这些数值判断。
-    - split：分段比较时各方向的 first / second 两段特征（字段同上），velocity_difference_mm_day 后段减前段速率，
-      comparison_supported 两段都满足 trend_supported。
-    - common_period：对比时按各测点都有有效观测的同一时刻计算的特征，failures 为未取得数据的测点。
-    - horizontal_direction：方位角 azimuth_deg 从正北顺时针，magnitude_mm 为长度；
-      cumulative 为相对固定参考的累计水平位移，window_change 为本窗口首末水平变化（地图箭头）。
-      两者仅使用北、东分量同时有效的观测，按各自实际时刻解读。
-    - points：按 point_columns 标明的列顺序给出时间和固定参考位移 dn/de/du。速率、跳变、净变化已在 features 中。
-      自定义分段或同刻差值可将本结果编号直接交给 compute，含对比站的完整序列也可用。
-      同一问题的独立窗口可以一起查询。只需要前后段速率时，split_time 在一次查询中同时提供整窗与分段统计。
+    返回核心字段：
+    - reference_m：平台登记固定参考坐标（m），无变更历史；为 null 的方向累计偏移未知。
+    - quality：按请求采样日历统计至 evaluated_until（未来不计缺测）；unavailable_samples = coordinate_excluded_samples + missing_samples。
+    - features（n/e/u/h/d）：count、effective_span_hours、cum_start_mm/cum_end_mm（相对固定参考）、net_change_mm（窗末减窗首）、
+      robust_slope_mm_day（Theil–Sen 速率）、trend_supported（false 时斜率仅作描述）、residual_noise_mm（本窗波动）、
+      max_step_mm/max_step_time、gap_crossing_count（跨缺测不计单步）、event_count 与前 5 个候选跳变 events
+      （含单步 step_mm、相对跳前水平的 level_shift_mm/followup_shifts_mm/tail_shift_mm、observed_until、held_until/held_hours、later_gap_count）。
+    - split / stage_comparison：显式 split_time 返回完整前后两段；未传 split_time 且跨度 ≥ 28 天时自动附带精简前后段速率对比，用于直接判断是否加速。
+    - common_period：对比站按共同有效时刻计算的特征及失败列表。
+    - horizontal_direction：水平方位角 azimuth_deg（正北顺时针）与长度 magnitude_mm，含 cumulative 与 window_change。
+    - points：点数少时按 point_columns 附逐点位移；无论是否内联，compute 均可按本依据编号读取完整数据与对比站。
     """
     async with monitoring() as data:
         station = await data.resolve_station(station_name_or_uuid)
@@ -263,6 +246,44 @@ def _horizontal_directions(series: DisplacementSeries) -> dict:
     return directions
 
 
+def _auto_stage_comparison(series: DisplacementSeries) -> dict | None:
+    """长窗口未传 split_time 时自动附带前后段速率对比，避免模型为判断是否加速额外发起一轮计算或查询。"""
+    if len(series.observations) < 14:
+        return None
+    first_dt = datetime.strptime(series.observations[0].data_time, TIME_FORMAT)
+    last_dt = datetime.strptime(series.observations[-1].data_time, TIME_FORMAT)
+    span_days = (last_dt - first_dt).total_seconds() / 86400
+    if span_days < 28:
+        return None
+    split_dt = last_dt - timedelta(days=30) if span_days >= 45 else first_dt + (last_dt - first_dt) / 2
+    split_time = split_dt.strftime(TIME_FORMAT)
+    compared = _split_comparison(series, split_time)
+    axes = {}
+    for axis in ("n", "e", "u", "h"):
+        item = compared.get(axis)
+        if not item:
+            continue
+        first_f, second_f = item["first"], item["second"]
+        if first_f.get("count", 0) < 2 and second_f.get("count", 0) < 2:
+            continue
+        axes[axis] = {
+            "earlier_slope_mm_day": _rounded(first_f.get("robust_slope_mm_day")),
+            "earlier_net_mm": _rounded(first_f.get("net_change_mm")),
+            "recent_slope_mm_day": _rounded(second_f.get("robust_slope_mm_day")),
+            "recent_net_mm": _rounded(second_f.get("net_change_mm")),
+            "velocity_difference_mm_day": _rounded(item.get("velocity_difference_mm_day")),
+            "comparison_supported": item.get("comparison_supported", False),
+        }
+    if not axes:
+        return None
+    return {
+        "split_time": split_time,
+        "earlier_span": f"{series.observations[0].data_time[:10]} 至 {split_time[:10]}",
+        "recent_span": f"{split_time[:10]} 至 {series.observations[-1].data_time[:10]}",
+        "axes": axes,
+    }
+
+
 def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, include_points: bool | None) -> dict:
     station = series.station
     facts = {
@@ -289,6 +310,10 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
             }
             for axis, comparison in comparisons.items() if axis in features
         }
+    else:
+        stage = _auto_stage_comparison(series)
+        if stage is not None:
+            facts["stage_comparison"] = stage
     if "common_period" in comparisons:
         facts["common_period"] = {
             "station_names": comparisons["station_names"],

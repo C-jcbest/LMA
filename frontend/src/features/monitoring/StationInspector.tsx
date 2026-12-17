@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useAuiState } from '@assistant-ui/react';
-import { ChevronLeftIcon, ChevronRightIcon, Maximize2Icon, Minimize2Icon, XIcon } from 'lucide-react';
+import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2Icon, Minimize2Icon, XIcon } from 'lucide-react';
 import { useOptionalSetFocusStation } from '@/app/providers/LmaClientContext';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -21,6 +21,7 @@ import {
   displacementBasis,
   displacementBasisLabel,
   displacementOf,
+  horizontalChange,
   referenceOf,
   formatChartTime,
   peerSeriesFor,
@@ -52,11 +53,20 @@ const METRIC_AXES = [
   { axis: 'u', label: '垂直' },
 ] as const;
 
+const COMPASS_LABELS = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'] as const;
+
+const azimuthCompass = (degrees: number) => COMPASS_LABELS[Math.floor(((degrees + 22.5) % 360) / 45)]!;
+
 export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   const reference = referenceOf(data);
   const displacement = displacementOf(data);
   const basis = displacementBasis(data);
   const coordinateNote = data.quality?.coordinate_note;
+  const horizontal = horizontalChange(data);
+  const horizontalMagnitude = horizontal ? Math.hypot(horizontal.north, horizontal.east) : 0;
+  const horizontalAzimuth = horizontal && horizontalMagnitude >= 0.5
+    ? ((Math.atan2(horizontal.east, horizontal.north) * 180) / Math.PI + 360) % 360
+    : null;
   const latestOf = (axis: 'n' | 'e' | 'u') => {
     for (let index = displacement.length - 1; index >= 0; index -= 1) {
       const value = displacement[index]![axis];
@@ -70,9 +80,24 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   };
   return (
     <div>
-      {basis !== 'partial' && (
-        <p className="mb-2 text-sm text-muted-foreground">{basis === 'fixed' ? '累计位移' : '本窗口净变化'}</p>
-      )}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        {basis !== 'partial' ? (
+          <span>{basis === 'fixed' ? '累计位移' : '本窗口净变化'}</span>
+        ) : <span />}
+        {horizontalAzimuth !== null && (
+          <span
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums"
+            title={`本窗口水平位移方向：正北顺时针 ${horizontalAzimuth.toFixed(0)}°`}
+          >
+            <ArrowUpIcon
+              className="size-3.5 text-foreground/75"
+              style={{ transform: `rotate(${horizontalAzimuth.toFixed(1)}deg)` }}
+              aria-hidden
+            />
+            <span>水平 {azimuthCompass(horizontalAzimuth)} {horizontalAzimuth.toFixed(0)}°</span>
+          </span>
+        )}
+      </div>
       <dl className="grid grid-cols-3 gap-x-3 gap-y-3 sm:grid-cols-4">
         {METRIC_AXES.map(({ axis, label }) => {
           const hasReference = reference[axis] !== null;

@@ -6,10 +6,12 @@
 """
 
 import asyncio
+from collections import OrderedDict
 import logging
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 import math
+import time
 
 import httpx
 from langchain_core.tools import tool
@@ -18,13 +20,17 @@ from app.agent.tool_protocol import ToolFailure, ToolInputError, tool_result
 
 from app.agent.retry import is_transient_error
 from app.monitoring_data import MAX_WINDOW_DAYS, monitoring, series_artifact_data, station_coordinates
-from app.open_meteo import ARCHIVE_ENDPOINT, FORECAST_ENDPOINT, HTTP_TIMEOUT_SECONDS
+from app.open_meteo import ARCHIVE_ENDPOINT, FORECAST_ENDPOINT, HTTP_TIMEOUT_SECONDS, shared_http_client
 from app.rainfall import HEAVY_RAIN_MM, RESPONSE_WINDOW_DAYS, heavy_rain_events, with_displacement_rates
 from app.business_time import BUSINESS_TIMEZONE, BUSINESS_TZ, TIME_FORMAT, business_now
 
 
 DEFAULT_HISTORY_DAYS = 7
 MAX_HOURLY_VALUES_FOR_MODEL = 168
+MAX_DAILY_VALUES_FOR_MODEL = 30
+_ARCHIVE_CACHE_TTL_SECONDS = 6 * 3600
+_ARCHIVE_CACHE_MAX_ENTRIES = 128
+_archive_cache: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
 
 CURRENT_FIELDS = (
     "temperature_2m",
@@ -67,10 +73,31 @@ _WMO_CODES = {
 
 
 async def _fetch_json(endpoint: str, params: dict) -> dict:
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as client:
-        response = await client.get(endpoint, params=params)
+    cache_key = None
+    if endpoint == ARCHIVE_ENDPOINT:
+        cache_key = (
+            endpoint,
+            round(float(params.get("latitude", 0)), 3),
+            round(float(params.get("longitude", 0)), 3),
+            params.get("start_date"),
+            params.get("end_date"),
+            params.get("hourly"),
+            params.get("daily"),
+        )
+        cached = _archive_cache.get(cache_key)
+        if cached is not None and time.monotonic() - cached[0] < _ARCHIVE_CACHE_TTL_SECONDS:
+            _archive_cache.move_to_end(cache_key)
+            return cached[1]
+    client = shared_http_client(timeout=HTTP_TIMEOUT_SECONDS)
+    response = await client.get(endpoint, params=params)
     response.raise_for_status()
-    return response.json()
+    payload = response.json()
+    if cache_key is not None and isinstance(payload, dict) and payload:
+        _archive_cache[cache_key] = (time.monotonic(), payload)
+        _archive_cache.move_to_end(cache_key)
+        while len(_archive_cache) > _ARCHIVE_CACHE_MAX_ENTRIES:
+            _archive_cache.popitem(last=False)
+    return payload
 
 
 async def _resolve_coordinates(
@@ -205,6 +232,42 @@ async def _rain_events_with_rates(
     return [asdict(event) for event in with_displacement_rates(events, points)], None
 
 
+def _summarize_daily_for_model(daily: dict) -> dict:
+    """长历史窗口不把几十天的全部逐日数组塞进模型上下文，只保留有明显降雨的日期摘要；完整表供 compute 与前端使用。"""
+    dates = daily.get("time") or []
+    rain = daily.get("precipitation_sum") or []
+    tmax = daily.get("temperature_2m_max") or []
+    tmin = daily.get("temperature_2m_min") or []
+    snow = daily.get("snowfall_sum") or []
+    rows = []
+    for index, day in enumerate(dates):
+        value = rain[index] if index < len(rain) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            rows.append((index, str(day), float(value)))
+    notable = [row for row in rows if row[2] >= 10.0]
+    if not notable:
+        notable = sorted((row for row in rows if row[2] > 0), key=lambda item: item[2], reverse=True)[:8]
+    elif len(notable) > 15:
+        notable = sorted(notable, key=lambda item: item[2], reverse=True)[:15]
+        notable.sort(key=lambda item: item[0])
+    items = []
+    for index, day, value in notable:
+        entry: dict = {"date": day, "precipitation_sum": round(value, 2)}
+        if index < len(tmax) and isinstance(tmax[index], (int, float)):
+            entry["temperature_2m_max"] = round(float(tmax[index]), 1)
+        if index < len(tmin) and isinstance(tmin[index], (int, float)):
+            entry["temperature_2m_min"] = round(float(tmin[index]), 1)
+        if index < len(snow) and isinstance(snow[index], (int, float)) and snow[index] > 0:
+            entry["snowfall_sum"] = round(float(snow[index]), 2)
+        items.append(entry)
+    return {
+        "days_count": len(dates),
+        "rainy_days": sum(1 for _, _, value in rows if value >= 0.1),
+        "notable_rain_days": items,
+        "daily_note": f"已取得 {len(dates)} 天完整逐日资料，未逐日展开；需自定义时段统计时把本依据编号交给 compute",
+    }
+
+
 @tool(response_format="content_and_artifact", args_schema=WeatherInput)
 async def query_weather(
     station_name_or_uuid: str | None = None,
@@ -214,7 +277,7 @@ async def query_weather(
     end_date: str | None = None,
     hourly: bool = False,
     forecast_days: int = 0,
-    rain_response: bool = False,
+    rain_response: bool | None = None,
 ) -> tuple[str, dict]:
     """查询监测点或坐标位置的天气：当前天气、指定历史日期的逐日降雨/气温/降雪与风况，可选逐小时降水和未来预报。
 
@@ -358,19 +421,28 @@ async def query_weather(
         "forecast": forecast_series,
         "source": {"provider": "Open-Meteo"},
     }
-    if rain_response and station_uuid and history:
+    history_span_days = 0 if skip_archive else (history_end - history_start).days + 1
+    include_rain_response = (
+        rain_response if rain_response is not None else (station_uuid is not None and history_span_days >= 14)
+    )
+    if include_rain_response and station_uuid and history:
         events, note = await _rain_events_with_rates(station_uuid, history_series["daily"], history_start, history_end)
         data["rain_events"] = events
         data["rain_threshold_mm"] = HEAVY_RAIN_MM
         if note:
             limitations.append(note)
-    facts = {**data, "limitations": limitations} if limitations else data
+    facts = {**data, "limitations": limitations} if limitations else dict(data)
+    history_for_model = dict(history_series)
+    daily_count = len(history_series.get("daily", {}).get("time", []))
+    if daily_count > MAX_DAILY_VALUES_FOR_MODEL:
+        history_for_model.pop("daily", None)
+        history_for_model["daily_summary"] = _summarize_daily_for_model(history_series["daily"])
     hourly_count = len(history_series.get("hourly", {}).get("time", []))
     if hourly_count > MAX_HOURLY_VALUES_FOR_MODEL:
-        facts = {**facts, "history": {
-            "daily": history_series["daily"],
-            "hourly_note": f"已取得 {hourly_count} 个逐小时降水值，未放入本结果；需要按小时统计时用 compute 读取本依据",
-        }}
+        history_for_model.pop("hourly", None)
+        history_for_model["hourly_note"] = f"已取得 {hourly_count} 个逐小时降水值，未放入本结果；需要按小时统计时用 compute 读取本依据"
+    if history_for_model != history_series:
+        facts["history"] = history_for_model
     return tool_result(
         facts, kind="weather", display=data,
         status="partial" if limitations else "success",

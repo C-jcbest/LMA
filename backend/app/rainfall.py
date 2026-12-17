@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
-from app.open_meteo import ARCHIVE_ENDPOINT, HTTP_TIMEOUT_SECONDS
+from app.open_meteo import ARCHIVE_ENDPOINT, HTTP_TIMEOUT_SECONDS, shared_http_client
 from app.business_time import BUSINESS_TIMEZONE, TIME_FORMAT
 from app.inspection.screening import theil_sen_slope
 
@@ -53,8 +53,8 @@ async def daily_rainfall(latitude: float, longitude: float, start: date, end: da
         "precipitation_unit": "mm",
         "daily": "precipitation_sum",
     }
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as client:
-        response = await client.get(ARCHIVE_ENDPOINT, params=params)
+    client = shared_http_client(timeout=HTTP_TIMEOUT_SECONDS)
+    response = await client.get(ARCHIVE_ENDPOINT, params=params)
     response.raise_for_status()
     daily = response.json().get("daily", {})
     days = [

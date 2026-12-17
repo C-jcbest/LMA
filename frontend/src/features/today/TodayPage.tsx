@@ -111,7 +111,7 @@ export function TodayPage({
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="aui-composer-root relative flex items-end gap-2 rounded-2xl border bg-card py-3 ps-5 pe-3 shadow-sm transition-shadow duration-200 focus-within:border-ring focus-within:shadow-md">
+          <div className="aui-composer-root relative flex items-end gap-2 rounded-xl border bg-card py-2.5 ps-4 pe-2.5 shadow-xs transition-[border-color] duration-150 focus-within:border-ring">
             <textarea
               ref={inputRef}
               aria-label="输入监测问题"

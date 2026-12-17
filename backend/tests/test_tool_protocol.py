@@ -264,6 +264,32 @@ class ToolProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("hourly_note", content["history"])
         self.assertEqual(fetch.await_args_list[1].args[1]["hourly"], "precipitation")
 
+    async def test_long_daily_weather_summarizes_for_model_while_preserving_full_artifact(self):
+        from datetime import date, timedelta
+        start = date(2026, 6, 1)
+        days = [(start + timedelta(days=i)).isoformat() for i in range(45)]
+        rains = [35.0 if i == 20 else 0.0 for i in range(45)]
+        fetch = AsyncMock(side_effect=[
+            {"current": {}, "daily": {}},
+            {"daily": {"time": days, "precipitation_sum": rains}},
+        ])
+        with patch.object(weather, "_fetch_json", fetch):
+            message, _ = await self.run_tool(weather.query_weather, {
+                "latitude": 30, "longitude": 120, "start_date": days[0], "end_date": days[-1],
+            })
+        self.assertEqual(len(message.artifact["data"]["history"]["daily"]["time"]), 45)
+        content = json.loads(message.content)
+        self.assertNotIn("daily", content["history"])
+        summary = content["history"]["daily_summary"]
+        self.assertEqual(summary["days_count"], 45)
+        self.assertEqual(summary["notable_rain_days"][0]["date"], days[20])
+
+    def test_cause_question_activates_multi_source_correlation_skill(self):
+        from langchain_core.messages import HumanMessage
+        from app.agent.skills import route
+        selected = [skill.id for skill in route(HumanMessage(content="为什么持续位移？"))]
+        self.assertIn("multi-source-correlation", selected)
+
     async def test_empty_weather_payload_returns_success(self):
         with patch.object(weather, "_fetch_json", AsyncMock(return_value={})):
             message, _ = await self.run_tool(

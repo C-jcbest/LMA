@@ -197,42 +197,44 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
         {needsLook.length > 0 && investigatedCount > 0 && (
           <span className="tabular-nums">已调查 {investigatedCount}/{needsLook.length}</span>
         )}
-        <Button
-          type="button"
-          variant="default"
-          size="sm"
-          disabled={isRunning || isStarting || isLoading}
-          onClick={start}
-          className="min-h-9 rounded-full px-4 sm:ms-auto"
-        >
-          <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting) && 'animate-spin')} aria-hidden />
-          {startLabel}
-        </Button>
-        {isRunning && (
+        <div className="flex flex-wrap items-center gap-1.5 sm:ms-auto">
           <Button
             type="button"
-            variant="ghost"
+            variant="default"
             size="sm"
-            disabled={isCancelling}
-            onClick={cancel}
-            className="text-muted-foreground hover:text-foreground"
+            disabled={isRunning || isStarting || isLoading}
+            onClick={start}
+            className="min-h-9 rounded-full px-4"
           >
-            <SquareIcon className="size-3 fill-current" aria-hidden />
-            {isCancelling ? '正在停止…' : '停止'}
+            <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting) && 'animate-spin')} aria-hidden />
+            {startLabel}
           </Button>
-        )}
-        {onOpenScopedInspection && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onOpenScopedInspection}
-            className="min-h-9 rounded-full px-4 text-foreground"
-          >
-            <SlidersHorizontalIcon className="size-3.5" aria-hidden />
-            按范围巡检
-          </Button>
-        )}
+          {isRunning && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={isCancelling}
+              onClick={cancel}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <SquareIcon className="size-3 fill-current" aria-hidden />
+              {isCancelling ? '正在停止…' : '停止'}
+            </Button>
+          )}
+          {onOpenScopedInspection && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenScopedInspection}
+              className="min-h-9 rounded-full px-3.5 text-foreground"
+            >
+              <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+              按范围巡检
+            </Button>
+          )}
+        </div>
       </div>
       <AnimatePresence initial={false}>
         {latest?.running && (

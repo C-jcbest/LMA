@@ -191,6 +191,8 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
             yield { event: 'error', data: { message: '本次回答未完成。' } };
           }
         }
+      } finally {
+        setRetryingSession(undefined);
       }
     },
     async load(id, config) {
