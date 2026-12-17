@@ -117,8 +117,9 @@ async def get_displacement(
     - horizontal_direction：方位角 azimuth_deg 从正北顺时针，magnitude_mm 为长度；
       cumulative 为相对固定参考的累计水平位移，window_change 为本窗口首末水平变化（地图箭头）。
       两者仅使用北、东分量同时有效的观测，按各自实际时刻解读。
-    - points：点数较少时附逐点相对固定参考的位移（dn/de/du）。需要逐条查看、自定义统计或对比站之间的差值时，
-      把本结果的依据编号交给 compute 计算，不必重新取数。
+    - points：按 point_columns 标明的列顺序给出时间和固定参考位移 dn/de/du。速率、跳变、净变化已在 features 中。
+      自定义分段或同刻差值可将本结果编号直接交给 compute，含对比站的完整序列也可用。
+      同一问题的独立窗口可以一起查询。只需要前后段速率时，split_time 在一次查询中同时提供整窗与分段统计。
     """
     async with monitoring() as data:
         station = await data.resolve_station(station_name_or_uuid)
@@ -302,9 +303,13 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
     if include_points is True and count > _MAX_REQUESTED_POINTS:
         raise ToolInputError(f"本窗口共 {count} 点，逐点返回最多 {_MAX_REQUESTED_POINTS} 点；请缩小窗口，或用 compute 计算所需统计")
     if include_points is True or (include_points is None and count <= inline_limit):
-        facts["points"] = [
-            {"time": point.data_time, **displacement_mm(point, series.reference)} for point in series.observations
-        ]
+        # 每列只标注一次，保留每个观测时刻和缺测位置，避免随窗口重复输送字段名。
+        facts["point_columns"] = ["time", "dn", "de", "du"]
+        points = []
+        for point in series.observations:
+            offsets = displacement_mm(point, series.reference)
+            points.append([point.data_time, offsets["dn"], offsets["de"], offsets["du"]])
+        facts["points"] = points
         facts["points_unit"] = "mm，相对平台固定参考"
     else:
         facts["points_note"] = f"共 {count} 个有效时刻未逐点返回；需要逐条数值时缩小窗口、传 include_points，或用 compute 计算"

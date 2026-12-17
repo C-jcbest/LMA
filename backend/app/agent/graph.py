@@ -65,6 +65,7 @@ def _on_tool_error(exc: Exception, request) -> str | None:
 
 
 class AgentState(BaseAgentState):
+    quick_mode: bool
     context_usage: dict
     correction_pending: bool
 
@@ -88,7 +89,7 @@ _FINAL_MODEL_CALL_NOTICE = (
 
 
 @lru_cache
-def _get_llm():
+def _get_llm(*, thinking: bool | None = None):
     settings = get_settings()
     protocol = "responses" if settings.llm_provider == "openai" else "chat_completions"
     return create_chat_model(
@@ -96,7 +97,7 @@ def _get_llm():
         model=settings.llm_model,
         api_key=settings.llm_api_key,
         base_url=settings.llm_base_url,
-        thinking=settings.llm_thinking,
+        thinking=settings.llm_thinking if thinking is None else thinking,
         protocol=protocol,
         tool_loop=True,
         temperature=0,
@@ -107,7 +108,8 @@ def _get_llm():
 class LmaMiddleware(AgentMiddleware):
     state_schema = AgentState
 
-    def __init__(self, model, *, model_run_limit: int):
+    def __init__(self, model, *, model_run_limit: int, quick_model=None):
+        self.quick_model = quick_model
         self.model_run_limit = model_run_limit
         self.max_input_tokens = model_max_input_tokens(model)
         self.model_name = (
@@ -144,6 +146,8 @@ class LmaMiddleware(AgentMiddleware):
         return None
 
     async def awrap_model_call(self, request, handler):
+        if request.state.get("quick_mode") and self.quick_model is not None:
+            request = request.override(model=self.quick_model)
         projected = model_messages(request.messages)
         if request.state.get("correction_pending"):
             projected.append(HumanMessage(content="请更正越权判断，只报告可核查的观测和数据限制，不发预警或指令。"))
@@ -212,7 +216,10 @@ def _validate_context_budget(max_input_tokens: int | None) -> None:
         )
 
 
-def create_lma_agent(model, *, agent_tools=None, extra_tools=(), checkpointer=None, retry_delay=None, summary_model=None, storage=None):
+def create_lma_agent(
+    model, *, quick_model=None, agent_tools=None, extra_tools=(), checkpointer=None,
+    retry_delay=None, summary_model=None, storage=None,
+):
     """生产与回归测试共用同一个官方 Agent 工厂；有存储时写入测点调查记录并启用以往结论查询。"""
     settings = get_settings()
     _validate_context_budget(model_max_input_tokens(model))
@@ -234,7 +241,7 @@ def create_lma_agent(model, *, agent_tools=None, extra_tools=(), checkpointer=No
         system_prompt=SYSTEM_PROMPT,
         state_schema=AgentState, checkpointer=checkpointer,
         middleware=[
-            LmaMiddleware(model, model_run_limit=settings.agent_model_run_limit),
+            LmaMiddleware(model, model_run_limit=settings.agent_model_run_limit, quick_model=quick_model),
             *([StationRecordsMiddleware(storage)] if storage is not None else []),
             ToolFeedbackMiddleware(),
             create_summarization_middleware(

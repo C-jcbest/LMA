@@ -8,6 +8,8 @@
 - 访问保护在应用内：[auth.py](../backend/app/server/auth.py) 以全局依赖校验签名 Cookie（不用 HTTP middleware，避免包裹 SSE 与取消），`/health` 与 `/auth/*` 公开；未配置 `AUTH_PASSWORD` 时不启用，仅限本地开发与测试。前端任一接口 401 时回到登录页。
 - 主 Agent 是官方 `create_agent` 的工具循环，工厂为 [graph.py](../backend/app/agent/graph.py) 的 `create_lma_agent`。同一会话只允许一个 Run，重复提交返回 409；跨会话不限 Run 数量，受连接池、内存和供应商配额约束。
 - 每个 Run 在服务端后台任务中执行，与 HTTP 连接解耦：`POST /sessions/{id}/runs` 的 SSE 只是订阅者，浏览器刷新、关闭或网络中断不会停止调查，只有取消接口和服务关闭会停止。`GET /sessions/{id}/runs/active` 让重新打开的页面接回进行中的调查：先补发最近一次图状态及其后的消息事件，再实时转发；没有进行中的调查返回 204。前端载入会话时若 `latest_run` 仍在运行，即以空消息的 runConfig 标记走这条接回路径。
+- 普通调查每次提交均传入本轮的 quick_mode，默认关闭。开启时中间件在同一个图中切换为关闭思考的同款主模型，工具、历史、摘要、预算与校验共用。恢复中断步骤沿用 checkpoint 中的设置。
+- 调查与巡检 SSE 跳过无公开增量的推理片段，每条正文和工具参数的首片立即发送，后续同一消息的碎片最多合并 40 ms。状态快照、工具结果、终止及错误事件前先送出余量，保持重连顺序。
 - 前端 React + assistant-ui 官方 Runtime，经 useLangGraphRuntime 接入 SSE。页面为今日、会话（新调查）、测点列表、测点页和记录，页面状态只存于地址栏（`page`、`station`），与 Runtime 的 `threadId` 各自维护。
 
 ## 职责划分
@@ -51,7 +53,7 @@
 
 ## 工具协议与依据
 
-- 工具使用 Pydantic schema、`content_and_artifact` 和官方 `ToolMessage.status`。content 只给模型判断所需的事实；artifact 只承载可发往客户端的展示数据，不含秘密、请求 URL 或原始异常。展示契约由 [artifacts.py](../backend/app/agent/artifacts.py) 与 [envelope.ts](../frontend/src/types/envelope.ts) 定义，前端在 [artifacts.ts](../frontend/src/features/monitoring/artifacts.ts) 集中校验。
+- 工具使用 Pydantic schema、`content_and_artifact` 和官方 `ToolMessage.status`。content 只给模型判断所需的事实，逐点数据以 point_columns 和同序数组表达，避免重复字段名；artifact 只承载可发往客户端的展示数据，不含秘密、请求 URL 或原始异常。展示契约由 [artifacts.py](../backend/app/agent/artifacts.py) 与 [envelope.ts](../frontend/src/types/envelope.ts) 定义，前端在 [artifacts.ts](../frontend/src/features/monitoring/artifacts.ts) 集中校验。
 - 依据种类：gnss_series、weather、site_environment、computation、station_list、acquisition_failure；conclusions 是留档，不可引用。依据编号由 tool_call_id 确定性派生（`E` + 6 位），只在模型调用边界附加，不写入 checkpoint 正文。
 - observations.comparable_points 统一检查登记参考与观测坐标的一致性。普通查询、测点页和 NAVR 共用清洗后的序列。巡检的数值与图形判读共用相同筛选结果。日位移图以可比首日为原点，日期总览和候选局部图使用按缺口分段的 17 日中位线。红三角标记超出图幅的观测。报告与前端共用图注。
 - 缺测区间在工具输出及会话展示中统一使用 from 和 to，折线和报告共用这一组时间边界。对话取数摘要使用首末实际缺测时刻，避免将两侧正常采样日计入缺口。

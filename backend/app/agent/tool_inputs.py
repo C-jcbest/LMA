@@ -90,7 +90,7 @@ class DisplacementInput(TimeWindowInput):
     )
     include_points: bool | None = Field(
         default=None,
-        description="是否把逐点数据放进结果。不传时点数较少会自动返回；需要逐条查看时传 true（最多 1000 点）",
+        description="仅需直接阅读逐点数值时设 true（最多 1000 点）。统计、趋势、对比及绘图不需要；无论是否内联，compute 都可读取本次完整数据。",
     )
 
     @field_validator("sample_times")

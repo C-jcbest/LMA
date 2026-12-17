@@ -33,6 +33,27 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    async def test_quick_turn_keeps_tools_and_history_without_changing_next_model(self):
+        @tool
+        def station() -> str:
+            """读取测点事实。"""
+            return "测点有 3 条有效观测"
+
+        normal = ScriptedModel(script=[AIMessage(content="开始调查"), AIMessage(content="有效观测有 3 条")])
+        quick = ScriptedModel(script=[call(), AIMessage(content="已取得 3 条观测")])
+        agent = graph.create_lma_agent(
+            normal, quick_model=quick, agent_tools=[station], checkpointer=InMemorySaver(),
+        )
+        config = {"configurable": {"thread_id": "switch"}}
+        for question, enabled in [("开始", False), ("查数", True), ("再解释一下", False)]:
+            result = await agent.ainvoke(
+                {"messages": [HumanMessage(content=question)], "quick_mode": enabled}, config,
+            )
+        self.assertEqual(result["messages"][-1].text, "有效观测有 3 条")
+        self.assertIn("开始调查", [message.text for message in quick.inputs[0]])
+        self.assertIn("测点有 3 条有效观测", quick.inputs[-1][-1].text)
+        self.assertIn("已取得 3 条观测", [message.text for message in normal.inputs[-1]])
+
     async def test_malformed_tool_arguments_are_corrected_without_executing_or_losing_evidence(self):
         invocations = []
 

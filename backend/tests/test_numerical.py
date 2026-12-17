@@ -223,8 +223,10 @@ class DisplacementToolTests(unittest.IsolatedAsyncioTestCase):
         platform = FakePlatform([STATION_A], {STATION_A.station_uuid: hourly})
         result = await displacement(platform, station_name_or_uuid='测试点', **window(hours=2))
         content = json.loads(result.content)
-        self.assertEqual([round(item['dn'], 3) for item in content['points']], [0.0, 1.0, 2.0])
-        self.assertEqual(content['features']['n']['cum_end_mm'], content['points'][-1]['dn'])
+        points = [dict(zip(content['point_columns'], row, strict=True)) for row in content['points']]
+        self.assertEqual([point['time'] for point in points], [point['time'] for point in result.artifact['data']['points']])
+        self.assertEqual([round(item['dn'], 3) for item in points], [0.0, 1.0, 2.0])
+        self.assertEqual(content['features']['n']['cum_end_mm'], points[-1]['dn'])
         self.assertEqual(result.artifact['kind'], 'gnss_series')
         self.assertIn('observedAt', result.artifact)
 

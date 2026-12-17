@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLangGraphRuntime, useLangGraphSend } from '@assistant-ui/react-langgraph';
-import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
+import { type ComposerState, AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
 import type { LmaClient } from '@/services/api';
 import { askTargetsOfRunConfig, toAskTargetRecords } from '@/features/monitoring/ask-targets';
 import { createSessionListAdapter } from '@/lib/session-list-adapter';
@@ -158,6 +158,7 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
           : client.streamRun(externalId, messages, {
             checkpointId: config.checkpointId,
             focusStation: scope?.stationName ?? focusStationRef.current ?? undefined,
+            quickMode: (config.runConfig as ComposerState['runConfig'] | undefined)?.custom?.quickMode === true,
             askTargets: toAskTargetRecords(askTargetsOfRunConfig(config.runConfig)),
             signal: config.abortSignal,
           });

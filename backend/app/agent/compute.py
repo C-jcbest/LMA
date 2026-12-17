@@ -121,7 +121,8 @@ async def compute(
     - 天气：字典，可能含 "daily"（逐日降雨、气温、降雪等）、"hourly"（逐小时 precipitation）、"today_hourly"（当天逐小时降水，
       含预报）、"forecast"，均为时间索引 DataFrame。
     - 场地环境、测点台账、已有计算结果：原样的 JSON 值（字典或列表）。
-    把最终结果赋值给 result（数值、字典、Series 或 DataFrame，表格最多返回 200 行）；print 的内容也会返回。
+    相关统计可一起算，赋给 result（数值、字典、Series 或 DataFrame，表格最多返回 200 行）。
+    输入依据保留原始数据，变量仅在本次计算有效。print 的内容也会返回，无需重复打印 result。
     result 会原样以表格展示给用户：字典的键、列名和索引用简短的中文业务名称并注明单位（如“累计降雨(mm)”）；
     几组同类指标（如前后两段的天数、雨量、最大日雨量）用 DataFrame 每组一行，不要嵌套字典。
     除 pandas、numpy、math、statistics 外不能导入其他模块，也不能读写文件。

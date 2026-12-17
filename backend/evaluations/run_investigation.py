@@ -92,12 +92,13 @@ def check_deterministic_results(messages):
                     failures.append(f'{message.tool_call_id}/{axis} 净变化与原始首末值不一致')
             checked_metrics += 1
         comparisons = data.get('comparisons', {})
-        point_sets = [data['points'], *comparisons.get('snapshots', {}).values()]
+        # 请求失败的移动站也参与交集，观测集合为空。非移动站未参与比较。
+        snapshots = {data['station_uuid']: data['points'], **comparisons.get('snapshots', {})}
         for axis, station_features in comparisons.get('common_period', {}).items():
             times_by_station = [
-                {point['time'] for point in points
+                {point['time'] for point in snapshots.get(station, [])
                  if isinstance(point.get(axis), (int, float)) and math.isfinite(point[axis])}
-                for points in point_sets
+                for station in station_features
             ]
             common_times = set.intersection(*times_by_station) if times_by_station else set()
             for station, feature in station_features.items():

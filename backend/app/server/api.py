@@ -17,7 +17,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sse_starlette import EventSourceResponse
@@ -108,6 +108,7 @@ class AskTarget(ApiInput):
 
 
 class RunInput(ApiInput):
+    quick_mode: bool = False
     messages: list[Annotated[UserInput | ToolCancellation, Field(discriminator="type")]] = Field(
         default_factory=list, max_length=65,
     )
@@ -145,7 +146,9 @@ class TitleInput(ApiInput):
 
 
 def sse_event(event: str, payload) -> dict:
-    return {"event": event, "data": json.dumps(jsonable_encoder(payload), ensure_ascii=False)}
+    # 消息已经过公开字段投影和 Pydantic JSON 序列化，避免再逐点遍历整条观测。
+    data = payload if event == "messages" else jsonable_encoder(payload)
+    return {"event": event, "data": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}
 
 
 @dataclass
@@ -165,12 +168,69 @@ class ActiveRun:
     events_since_values: list[dict] = field(default_factory=list)
     project: Callable[[dict], dict] = project_state
 
+    _pending: list[AIMessageChunk] = field(default_factory=list)
+    _flush_handle: asyncio.TimerHandle | None = None
+    _stream_key: tuple | None = None
+
+    def publish_message(self, message: BaseMessage, metadata: dict) -> None:
+        node = metadata.get("langgraph_node")
+        if not isinstance(message, AIMessageChunk):
+            self.flush_messages()
+            self._stream_key = None
+            self._send_message(message, node)
+            return
+
+        # 仅忽略没有公开增量的推理片段。工具参数、收尾和计量信息仍须到达客户端。
+        terminal = message.usage_metadata or message.response_metadata.get("finish_reason") or message.chunk_position
+        if not message.content and not message.tool_call_chunks and not terminal:
+            return
+        key = (node, message.id, bool(message.tool_call_chunks))
+        if not message.id or key != self._stream_key or terminal:
+            self.flush_messages()
+            self._stream_key = None if terminal else key
+            self._send_message(message, node)
+            return
+
+        # 每条正文和工具调用的首片立即送出，后续碎片按短时间窗合并。
+        self._pending.append(message)
+        if self._flush_handle is None:
+            self._flush_handle = asyncio.get_running_loop().call_later(0.04, self.flush_messages)
+
+    def flush_messages(self) -> None:
+        if not self._pending:
+            return
+        self._flush_handle.cancel()
+        self._flush_handle = None
+        chunks, self._pending = self._pending, []
+        node = self._stream_key[0]
+        try:
+            merged = chunks[0] + chunks[1:] if len(chunks) > 1 else chunks[0]
+        except (TypeError, ValueError):
+            # 供应商可能在相邻片段中切换内容或元数据类型，无法合并时仍按原顺序发送。
+            for chunk in chunks:
+                self._send_message(chunk, node)
+            return
+        self._send_message(merged, node)
+
+    def _send_message(self, message: BaseMessage, node: str | None) -> None:
+        projected = project_message(message)
+        if isinstance(message, AIMessageChunk) and not any((
+            projected["content"], projected.get("tool_call_chunks"), projected.get("usage_metadata"),
+            projected["response_metadata"].get("finish_reason"), projected.get("chunk_position"),
+        )):
+            return
+        self.publish(sse_event("messages", [projected, {"langgraph_node": node}]))
+
     def publish(self, event: dict) -> None:
+        if event["event"] != "messages":
+            self.flush_messages()
         self.events_since_values.append(event)
         for queue in self.subscribers:
             queue.put_nowait(event)
 
     def update_values(self, values: dict) -> None:
+        self.flush_messages()
+        self._stream_key = None
         self.latest_values = values
         self.events_since_values = []
 
@@ -189,6 +249,7 @@ class ActiveRun:
         return queue
 
     def close(self) -> None:
+        self.flush_messages()
         for queue in self.subscribers:
             queue.put_nowait(None)
         self.subscribers.clear()
@@ -346,7 +407,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             else:
                 sensors = await discover_sensors(settings.mcp_external_servers)
                 app.state.agent = create_lma_agent(
-                    _get_llm(), checkpointer=checkpointer, storage=storage,
+                    _get_llm(), quick_model=_get_llm(thinking=False) if settings.llm_thinking else None,
+                    checkpointer=checkpointer, storage=storage,
                     extra_tools=[inspection_tool(inspect_from_chat), *sensors],
                 )
             app.state.lab = build_lab_graph(platform_client_factory, checkpointer, storage=storage)
@@ -632,7 +694,9 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         queue = control.subscribe(catch_up=True)
         return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
 
-    async def execute_run(control: ActiveRun, key: str, messages: list, config: dict, branch: dict | None):
+    async def execute_run(
+        control: ActiveRun, key: str, messages: list, config: dict, branch: dict | None, *, quick_mode: bool,
+    ):
         """一轮调查的完整生命周期；只有图完整结束才记录成功。"""
         status = "cancelled"
         final_state = {}
@@ -647,15 +711,13 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                             control.cancel_scope = cancel_scope
                             if control.stop_requested:
                                 return
-                            graph_input = {"messages": messages} if messages else None
+                            graph_input = {"messages": messages, "quick_mode": quick_mode} if messages else None
                             async for mode, data in app.state.agent.astream(
                                 graph_input, trace.config, stream_mode=["messages", "values"], durability="sync",
                             ):
                                 if mode == "messages":
                                     message, metadata = data
-                                    control.publish(sse_event("messages", [project_message(message), {
-                                        "langgraph_node": metadata.get("langgraph_node"),
-                                    }]))
+                                    control.publish_message(message, metadata)
                                     continue
                                 if branch is not None:
                                     await app.state.storage.prune_branch(key, **branch)
@@ -720,7 +782,9 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 }
             await app.state.storage.start_run(key, control.id)
             queue = control.subscribe(catch_up=False)
-            control.task = asyncio.create_task(execute_run(control, key, messages, config, branch))
+            control.task = asyncio.create_task(
+                execute_run(control, key, messages, config, branch, quick_mode=body.quick_mode)
+            )
         except BaseException:
             active_runs.pop(key, None)
             raise
@@ -803,9 +867,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 ):
                     if mode == "messages":
                         message, metadata = data
-                        control.publish(sse_event("messages", [project_message(message), {
-                            "langgraph_node": metadata.get("langgraph_node"),
-                        }]))
+                        control.publish_message(message, metadata)
                     elif mode == "custom":
                         control.publish(sse_event("custom", data))
                     else:

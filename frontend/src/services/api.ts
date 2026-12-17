@@ -347,7 +347,13 @@ export class LmaClient {
   async *streamRun(
     id: string,
     messages: LangChainMessage[],
-    options: { checkpointId?: string; focusStation?: string; askTargets: readonly AskTargetRecord[]; signal: AbortSignal },
+    options: {
+      checkpointId?: string;
+      focusStation?: string;
+      quickMode?: boolean;
+      askTargets: readonly AskTargetRecord[];
+      signal: AbortSignal;
+    },
   ): AsyncGenerator<LangGraphMessagesEvent<LangChainMessage>> {
     try {
       const response = await this.request(`/sessions/${encodeURIComponent(id)}/runs`, {
@@ -356,6 +362,7 @@ export class LmaClient {
           checkpoint_id: options.checkpointId,
           focus_station: options.focusStation,
           ask_targets: options.askTargets,
+          quick_mode: options.quickMode ?? false,
         }),
         signal: options.signal,
       });

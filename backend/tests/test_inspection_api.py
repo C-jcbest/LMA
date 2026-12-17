@@ -255,7 +255,10 @@ class InspectionApiTests(unittest.TestCase):
             "messages": [{"type": "human", "id": str(uuid4()), "content": "测试点 A 最近怎么样？"}],
         })
         self.assertEqual(response.status_code, 200)
-        self.assertIn('"kind": "conclusions"', response.text)
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        final = events[-1]["messages"]
+        recorded = [message["artifact"] for message in final if message.get("name") == "record_conclusions"]
+        self.assertEqual([artifact["kind"] for artifact in recorded], ["conclusions"])
 
         rows = self.by_name(self.inspect())
         self.assertEqual(rows["测试点 A"]["last_conclusion"]["status"], "需人工复核")
