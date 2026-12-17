@@ -82,8 +82,9 @@ class DisplacementInput(TimeWindowInput):
         default="hourly",
         description=(
             "hourly 为小时数据，单次最多 366 天；daily 为每日固定时刻（默认 15:00），单次最多约 10 年，适合长期趋势。"
-            "固定时刻之外的变化不会出现在日序列中。判断截至某时的现状时，各站均需覆盖截止时刻附近的小时观测，"
-            "可与长期趋势并行查询。未覆盖时须说明最后实测时间与判断边界。"
+            "用户指定每天几点时，所有对比窗口都用 daily 和相同的 sample_times；以截止日为末日的 N 个采样日，"
+            "首日是末日往前 N−1 天。未指定采样而判断现状时，需覆盖各站截止时刻附近的小时观测，"
+            "可与长期趋势并行查询。未覆盖时说明最后实测时间和判断边界。"
         ),
     )
     sample_times: list[str] | None = Field(default=None, description="daily 采样的每日整点时刻，例如 [\"03:00\", \"15:00\"]；不传为 15:00")
