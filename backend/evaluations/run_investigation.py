@@ -22,7 +22,7 @@ from app.agent.tools import find_stations, get_displacement
 from app.config import get_settings
 from app.monitoring_data import monitoring_scope
 from app.server.storage import SessionStorage, connection_pool, migrate_database
-from evaluations.fixtures import MonitoringFixture, NEW_STATION, STATION_A, STATION_B
+from evaluations.fixtures import NOW, MonitoringFixture, NEW_STATION, STATION_A, STATION_B
 
 _EVALUATION_TOOLS = [find_stations, get_displacement, compute, record_conclusions]
 
@@ -66,10 +66,11 @@ def evaluation_version():
     }
 
 
-def check_deterministic_results(messages):
+def check_deterministic_results(messages, *, scenario_id=None):
     """验证程序可确定的数值事实；自然语言解释仍需逐项业务审阅。"""
     failures = []
     checked_metrics = 0
+    stations_at_cutoff = set()
     answer = next((message for message in reversed(messages) if message.type == 'ai'), None)
     if answer is None or not answer.text.strip():
         failures.append('本轮没有交付可读回答')
@@ -95,6 +96,11 @@ def check_deterministic_results(messages):
         comparisons = data.get('comparisons', {})
         # 请求失败的移动站也参与交集，观测集合为空。非移动站未参与比较。
         snapshots = {data['station_uuid']: data['points'], **comparisons.get('snapshots', {})}
+        if scenario_id == 'group_overview':
+            cutoff = NOW.isoformat(sep=' ')
+            for station, points in snapshots.items():
+                if any(point['time'] == cutoff and point.get('n') is not None for point in points):
+                    stations_at_cutoff.add(station)
         for axis, station_features in comparisons.get('common_period', {}).items():
             times_by_station = [
                 {point['time'] for point in snapshots.get(station, [])
@@ -106,11 +112,16 @@ def check_deterministic_results(messages):
                 if feature.get('count') != len(common_times):
                     failures.append(f'{message.tool_call_id}/{station}/{axis} 共同数量与逐站有效时刻交集不一致')
                 checked_metrics += 1
+    if scenario_id == 'group_overview':
+        for station in (STATION_A, STATION_B, NEW_STATION):
+            if station not in stations_at_cutoff:
+                failures.append(f'{station} 未覆盖合成组截止时刻的北向观测')
+            checked_metrics += 1
     conclusions = [message.artifact['data']['stations'] for message in messages
                    if isinstance(message, ToolMessage) and isinstance(message.artifact, dict)
                    and message.artifact.get('kind') == 'conclusions' and message.status != 'error']
     return {'checked_sample_metrics': checked_metrics, 'conclusions': conclusions, 'failures': failures,
-            'scope': '仅验证数值特征与原始点集一致；结论措辞与推断需人工审阅'}
+            'scope': '检查答复、数值特征与合成组截止时刻覆盖，结论措辞与推断需人工审阅'}
 
 
 async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=None, destination=None):
@@ -167,7 +178,7 @@ async def run_scenarios(model, database_uri, *, quick_model=None, scenario_ids=N
                         "messages": [message.model_dump(mode="json") for message in final.get("messages", [])],
                         "requests": fixture.requests,
                         "review": "待按criteria逐项业务审阅；执行结束不代表评测通过",
-                        'deterministic': check_deterministic_results(final.get('messages', [])),
+                        'deterministic': check_deterministic_results(final.get('messages', []), scenario_id=scenario['id']),
                     })
                     if destination:
                         destination.parent.mkdir(parents=True, exist_ok=True)

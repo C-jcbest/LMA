@@ -80,7 +80,11 @@ class FindStationsInput(ToolInput):
 class DisplacementInput(TimeWindowInput):
     sampling: Literal["hourly", "daily"] = Field(
         default="hourly",
-        description="hourly 为小时数据，单次最多 366 天；daily 为每日固定时刻（默认 15:00），单次最多约 10 年，适合长期趋势",
+        description=(
+            "hourly 为小时数据，单次最多 366 天；daily 为每日固定时刻（默认 15:00），单次最多约 10 年，适合长期趋势。"
+            "固定时刻之外的变化不会出现在日序列中。判断截至某时的现状时，各站均需覆盖截止时刻附近的小时观测，"
+            "可与长期趋势并行查询。未覆盖时须说明最后实测时间与判断边界。"
+        ),
     )
     sample_times: list[str] | None = Field(default=None, description="daily 采样的每日整点时刻，例如 [\"03:00\", \"15:00\"]；不传为 15:00")
     split_time: str | None = Field(default=None, description="可选：把窗口分成前后两段比较速率；前段不含分界，后段含分界")
