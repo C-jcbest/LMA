@@ -211,9 +211,32 @@ def main():
     import pandas as pd
 
     printed = []
+    printed_length = 0
+    print_truncated = False
 
     def collect_print(*values, sep=" ", end="\n"):
-        printed.append(sep.join(str(value) for value in values) + end)
+        nonlocal printed_length, print_truncated
+        if print_truncated:
+            return
+        parts = []
+        for value in values:
+            # pandas 的终端预览会把小表中间的列替换成省略号，导致模型重复算同一批数。
+            if isinstance(value, (pd.DataFrame, pd.Series)):
+                if len(value) > MAX_ROWS:
+                    value = value.head(MAX_ROWS)
+                    print_truncated = True
+                if isinstance(value, pd.DataFrame) and value.shape[1] > 32:
+                    value = value.iloc[:, :32]
+                    print_truncated = True
+                parts.append(value.to_string())
+            else:
+                parts.append(str(value))
+        text = sep.join(parts) + end
+        remaining = MAX_PRINTED_CHARS - printed_length
+        printed.append(text[:remaining])
+        printed_length += len(text)
+        if printed_length > MAX_PRINTED_CHARS:
+            print_truncated = True
 
     data = {identifier: _dataset(pd, payload) for identifier, payload in request["datasets"].items()}
     peers = {
@@ -229,7 +252,7 @@ def main():
         namespace["df"] = next(iter(data.values()))
     try:
         exec(compile(tree, "<compute>", "exec"), namespace)
-        printed_text = "".join(printed)[:MAX_PRINTED_CHARS]
+        printed_text = "".join(printed)
         if "result" not in namespace and not printed_text:
             raise ValueError("请把最终结果赋值给变量 result")
         serializer = _Serializer(pd, np)
@@ -238,7 +261,8 @@ def main():
         message = f"{type(error).__name__}: {error}"[:500]
         print(json.dumps({"ok": False, "error": message}, ensure_ascii=False))
         return
-    outcome = {"ok": True, "result": result, "truncated": serializer.truncated}
+    truncated = serializer.truncated if "result" in namespace else print_truncated
+    outcome = {"ok": True, "result": result, "truncated": truncated}
     if printed_text and "result" in namespace:
         outcome["printed"] = printed_text
     print(json.dumps(outcome, ensure_ascii=False))

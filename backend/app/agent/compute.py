@@ -108,7 +108,7 @@ def _run_sandbox(request: dict) -> dict:
 @tool(response_format="content_and_artifact")
 async def compute(
     description: Annotated[str, Field(min_length=1, max_length=120, description="一句话说明要算什么，会展示给用户")],
-    code: Annotated[str, Field(min_length=1, max_length=4000, description="Python 计算代码，最终结果赋值给 result")],
+    code: Annotated[str, Field(min_length=1, max_length=4000, description="将最终数值或表格直接赋给 result，避免仅打印预览。类型判断用 isinstance，不能调用 type。")],
     inputs: Annotated[list[str], Field(min_length=1, max_length=8, description="本会话依据编号，例如 [\"E1a2b3c\"]")],
     runtime: ToolRuntime,
 ):

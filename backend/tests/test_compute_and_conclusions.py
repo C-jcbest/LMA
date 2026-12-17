@@ -149,6 +149,23 @@ class ComputeTests(AgentToolTestCase):
         )
         self.assertEqual(json.loads(results["c1"].content)["result"], {"sum": 2.0, "missing": 1})
 
+    async def test_printed_tables_keep_middle_columns_and_mark_oversized_results(self):
+        results = await self.run_calls(
+            call("d1", "displacement"),
+            call("wide", "compute", {
+                "description": "核对各方向分段速率", "inputs": [evidence_id("d1")],
+                "code": "print(pd.DataFrame({'分段速率'+str(i): [i] for i in range(14)}))",
+            }),
+            call("large", "compute", {
+                "description": "核对输出限制", "inputs": [evidence_id("d1")],
+                "code": "print('x' * 4500)",
+            }),
+        )
+        table = json.loads(results["wide"].content)
+        self.assertFalse(table["truncated"])
+        self.assertIn("分段速率7", table["result"])
+        self.assertTrue(json.loads(results["large"].content)["truncated"])
+
     async def test_dates_formatting_and_provided_module_imports_work(self):
         results = await self.run_calls(
             call("d1", "displacement"),
