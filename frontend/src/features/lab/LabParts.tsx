@@ -1,11 +1,13 @@
 import { ReviewFigures } from '../monitoring/ReviewFigures';
-import { useState, type CSSProperties, type FC } from 'react';
+import type { CSSProperties, FC } from 'react';
 import type { DataMessagePartProps } from '@assistant-ui/react';
 import { Maximize2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useNavigation } from '@/app/navigation';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { SPRING_SNAPPY } from '@/components/ui/motion-primitives';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Progress } from '@/components/ui/progress';
 import { formatMillimeters, SCREENING_ORDER, StatusDot } from '@/features/monitoring/status';
 import type { Screening } from '@/services/api';
@@ -173,13 +175,15 @@ const VisionVerdict: FC<{ vision: VisionProps; station: string }> = ({ vision, s
       {vision.image && (
         <Dialog>
           <DialogTrigger asChild>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               aria-label={'查看曲线 · ' + station}
-              className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="mt-1 gap-1 text-muted-foreground"
             >
               查看曲线 <Maximize2 className="size-3.5" aria-hidden />
-            </button>
+            </Button>
           </DialogTrigger>
           <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-3 p-4 sm:max-w-[min(95vw,78rem)] sm:p-6">
             <DialogTitle className="pe-8 text-base">{station} · 巡检曲线</DialogTitle>
@@ -194,12 +198,23 @@ const VisionVerdict: FC<{ vision: VisionProps; station: string }> = ({ vision, s
   );
 };
 
+function TriggerList({ triggers }: { triggers: Trigger[] }) {
+  return (
+    <ul className="space-y-0.5">
+      {triggers.map((trigger, index) => (
+        <li key={index} className="flex gap-2">
+          <span className="shrink-0 text-xs leading-5 text-muted-foreground">{WINDOW_LABEL[trigger.window ?? 'long']}</span>
+          <span className="min-w-0 wrap-anywhere">{triggerText(trigger)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { data: RowProps }) => {
   const { openStation } = useNavigation();
-  const [showAll, setShowAll] = useState(false);
   const isPending = data.status === 'pending';
   const triggers: Trigger[] = data.triggers ?? [];
-  const visibleTriggers = showAll ? triggers : triggers.slice(0, 2);
   const qualityNotes: QualityNote[] = data.quality ?? [];
   const quality = qualitySummary(qualityNotes);
   const order = data.screening && data.screening in SCREENING_ORDER
@@ -222,13 +237,14 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
       <div className="contents">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <StatusDot status={isPending ? null : data.screening} className={cn(isPending && 'animate-pulse')} />
-          <button
+          <Button
+            variant="link"
             type="button"
             onClick={() => openStation(data.station_uuid)}
-            className="min-w-0 truncate rounded-sm text-start text-base font-semibold underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="h-auto min-w-0 max-w-full shrink p-0 text-start text-base font-semibold"
           >
-            {data.station_name}
-          </button>
+            <span className="truncate">{data.station_name}</span>
+          </Button>
           <span className="min-w-0 truncate text-xs text-muted-foreground">{data.group_name}</span>
           {!isPending && data.screening !== '建议调查' && (
             <span className="shrink-0 text-xs text-muted-foreground">{data.screening}</span>
@@ -236,27 +252,23 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
         </div>
         <div className="col-span-full min-w-0 ps-4.5">
           {isPending && <p className="text-shimmer mt-1 text-sm">读取数据并初筛…</p>}
-          {visibleTriggers.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-sm">
-              {visibleTriggers.map((trigger) => (
-                <li key={trigger.text} className="flex gap-2">
-                  <span className="shrink-0 text-xs leading-5 text-muted-foreground">{WINDOW_LABEL[trigger.window ?? 'long']}</span>
-                  <span className="min-w-0 wrap-anywhere">{triggerText(trigger)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {triggers.length > 2 && (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                setShowAll((current) => !current);
-              }}
-              className="mt-0.5 min-h-7 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              {showAll ? '收起' : `另有 ${triggers.length - 2} 条线索`}
-            </button>
+          {triggers.length > 0 && (
+            <Collapsible className="mt-1 text-sm">
+              <TriggerList triggers={triggers.slice(0, 2)} />
+              {triggers.length > 2 && (
+                <>
+                  <CollapsibleContent className="pt-0.5">
+                    <TriggerList triggers={triggers.slice(2)} />
+                  </CollapsibleContent>
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="group mt-0.5 text-xs text-muted-foreground">
+                      <span className="group-data-[state=open]:hidden">另有 {triggers.length - 2} 条线索</span>
+                      <span className="hidden group-data-[state=open]:inline">收起</span>
+                    </Button>
+                  </CollapsibleTrigger>
+                </>
+              )}
+            </Collapsible>
           )}
           {quality && <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">数据质量：{quality}</p>}
           {data.vision && <VisionVerdict vision={data.vision} station={data.station_name} />}

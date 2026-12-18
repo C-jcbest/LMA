@@ -1,8 +1,9 @@
 import { useContext, useEffect, useMemo, useState, type FC } from 'react';
 import { ModelRetryContext } from '@/app/providers/AssistantProvider';
-import { ActionBarPrimitive, useAuiState, type AssistantState } from '@assistant-ui/react';
-import { AlertCircleIcon, CheckIcon, ChevronRightIcon, Loader2Icon, MinusIcon, RefreshCwIcon } from 'lucide-react';
+import { useAuiState, type AssistantState } from '@assistant-ui/react';
+import { AlertCircleIcon, CheckIcon, ChevronRightIcon, MinusIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { EASE_IN, EASE_OUT } from '@/components/ui/motion-primitives';
 import {
@@ -13,7 +14,6 @@ import {
 import { cn } from 'cn';
 import type { ToolArtifactEnvelope } from '@/types/envelope';
 import { ComputationResultView } from './tools/ComputationResultView';
-import { EmptyResultView } from './tools/EmptyResultView';
 import { StationResultView } from './tools/StationResultView';
 import { WeatherResultView } from './tools/WeatherResultView';
 import {
@@ -56,7 +56,7 @@ const RunElapsed: FC<{ messageId: string }> = ({ messageId }) => {
     return null;
   }
   return (
-    <span className="shrink-0 text-muted-foreground tabular-nums">
+    <span className="text-xs text-muted-foreground tabular-nums">
       {seconds} 秒
       {seconds >= LEAVE_HINT_AFTER_SECONDS && (
         <span className="animate-in fade-in duration-300"> · 可先离开，调查会继续</span>
@@ -110,7 +110,7 @@ export const Sparkline: FC<{ values: readonly (number | null)[] }> = ({ values }
 const StepIcon: FC<{ state: StepState }> = ({ state }) => {
   switch (state) {
     case 'running':
-      return <Loader2Icon className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />;
+      return <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
     case 'failed':
       return <AlertCircleIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />;
     case 'cancelled':
@@ -135,36 +135,44 @@ export const InlineEvidenceResult: FC<{ envelope: ToolArtifactEnvelope | undefin
 
 const StepText: FC<{ step: InvestigationStep }> = ({ step }) => (
   <>
-    <StepIcon state={step.state} />
-    <span className="min-w-0 shrink-0">{step.label}</span>
-    {step.detail && <span className="min-w-0 truncate text-muted-foreground">{step.detail}</span>}
-    {step.summary && (
-      <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">{step.summary}</span>
-    )}
+    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
+      <StepIcon state={step.state} />
+    </span>
+    <span className="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-0.5 wrap-anywhere @lg:flex-row @lg:items-baseline">
+      <span className="shrink-0 font-medium">{step.label}</span>
+      {step.detail && <span className="text-muted-foreground tabular-nums">{step.detail}</span>}
+      {step.notice && <span role="status" className="text-muted-foreground">{step.notice}</span>}
+      {step.summary && (
+        <span className="text-xs text-muted-foreground tabular-nums @lg:ms-auto @lg:shrink-0">{step.summary}</span>
+      )}
+    </span>
   </>
 );
 
-const STEP_ROW_CLASS = 'flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-start text-sm';
-const STEP_ACTION_CLASS = cn(STEP_ROW_CLASS, 'transition-colors hover:bg-muted active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring');
+const STEP_ROW_CLASS = 'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm';
+const STEP_ACTION_CLASS = cn(STEP_ROW_CLASS, 'h-auto justify-start whitespace-normal font-normal active:scale-100');
 
-const StepRow: FC<{ step: InvestigationStep; onOpenStation: (name: string) => void }> = ({
+const StepRow: FC<{ step: InvestigationStep; onOpenStation: (id: string) => void }> = ({
   step,
   onOpenStation,
 }) => {
   const stationId = step.stationId;
   if (stationId) {
     return (
-      <button type="button" className={STEP_ACTION_CLASS} onClick={() => onOpenStation(stationId)}>
+      <Button type="button" variant="ghost" className={STEP_ACTION_CLASS} onClick={() => onOpenStation(stationId)}>
         <StepText step={step} />
-      </button>
+        <ChevronRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
+      </Button>
     );
   }
   if (step.inlineEnvelope) {
     return (
       <Collapsible>
-        <CollapsibleTrigger className={cn(STEP_ACTION_CLASS, 'group/step')}>
-          <StepText step={step} />
-          <ChevronRightIcon className="ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/step:rotate-90" aria-hidden />
+        <CollapsibleTrigger asChild>
+          <Button type="button" variant="ghost" className={cn(STEP_ACTION_CLASS, 'group/step')}>
+            <StepText step={step} />
+            <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]/step:rotate-90" aria-hidden />
+          </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="py-2 ps-7">
           <InlineEvidenceResult envelope={step.inlineEnvelope} />
@@ -175,7 +183,6 @@ const StepRow: FC<{ step: InvestigationStep; onOpenStation: (name: string) => vo
   return (
     <div className={STEP_ROW_CLASS}>
       <StepText step={step} />
-      {step.notice && <EmptyResultView>{step.notice}</EmptyResultView>}
     </div>
   );
 };
@@ -183,19 +190,20 @@ const StepRow: FC<{ step: InvestigationStep; onOpenStation: (name: string) => vo
 const headlineOf = (steps: readonly InvestigationStep[], stationCount: number, isRunning: boolean) => {
   const finishedCount = steps.filter((step) => step.state === 'complete').length;
   if (isRunning) {
-    const running = steps.filter((step) => step.state === 'running');
-    const current = running.at(-1);
-    const activeLabel = current
-      ? (current.detail ? `${current.label} · ${current.detail}` : current.label)
-      : '正在综合分析证据…';
+    const current = steps.filter((step) => step.state === 'running').at(-1);
+    const label = current?.label ?? '正在整理调查结果…';
+    const activeLabel = current?.detail ? `${label} · ${current.detail}` : label;
     const progress = finishedCount > 0 ? ` · 已完成 ${finishedCount} 项` : '';
     return `${activeLabel}${progress}`;
   }
   if (steps.some((step) => step.state === 'cancelled')) {
     return `已停止 · 完成 ${finishedCount} 项查询`;
   }
-  if (steps.some((step) => step.state === 'failed')) {
-    return `查询记录 · ${finishedCount} 项已获取`;
+  const failedCount = steps.filter((step) => step.state === 'failed').length;
+  if (failedCount > 0) {
+    return finishedCount > 0
+      ? `已完成 ${finishedCount} 项 · ${failedCount} 项失败`
+      : `${failedCount} 项查询失败`;
   }
   if (steps.some((step) => step.envelope?.kind === 'gnss_series' && step.envelope.data.comparisons?.common_period)) {
     return `多测点对比 · ${finishedCount} 项查询`;
@@ -216,10 +224,10 @@ const LiveObservationPill: FC<{ steps: InvestigationStep[]; messageId: string }>
     <button
       type="button"
       onClick={() => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId })}
-      className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-1.5 text-start text-xs transition-colors hover:bg-muted active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-h-9 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/50 px-3 py-1.5 text-start text-xs transition-colors hover:bg-muted active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="font-medium text-foreground">{data.station_name}</span>
-      <span className="min-w-0 truncate text-muted-foreground tabular-nums">{seriesLabel(data)}</span>
+      <span className="min-w-0 wrap-anywhere font-medium text-foreground">{data.station_name}</span>
+      <span className="min-w-0 wrap-anywhere text-muted-foreground tabular-nums">{seriesLabel(data)}</span>
       {step.summary && <span className="ms-auto shrink-0 font-medium text-foreground/85 tabular-nums">{step.summary}</span>}
       <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
     </button>
@@ -233,13 +241,20 @@ export const InvestigationProcess: FC = () => {
   const reconnecting = useContext(ModelRetryContext);
   const { selection, openStation, closeInspector } = useStationInspector();
   const [isExpanded, setIsExpanded] = useState(false);
-  const [showFailures, setShowFailures] = useState(true);
+
+  useEffect(() => {
+    if (!isRunning) {
+      return;
+    }
+    return () => {
+      runStartTimes.delete(messageId);
+    };
+  }, [isRunning, messageId]);
 
   const stations = useMemo(() => collectStations(parts), [parts]);
   const conclusions = useMemo(() => findConclusions(parts), [parts]);
   const steps = useMemo(() => buildSteps(parts, stations), [parts, stations]);
   const { narrationNotes, firstAnswerTextIndex } = useMemo(() => splitAnswerParts(parts, isRunning), [parts, isRunning]);
-  const failures = steps.filter((step) => step.state === 'failed' && step.envelope?.error);
 
   if (steps.length === 0) return null;
 
@@ -270,16 +285,18 @@ export const InvestigationProcess: FC = () => {
       )}
     >
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
-        <CollapsibleTrigger className="group/process flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-start text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <CollapsibleTrigger className="group/process flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-start text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <StepIcon state={headlineState} />
-          <span className={cn('min-w-0 truncate', isRunning && 'text-shimmer')} role={isRunning ? 'status' : undefined}>
-            {isRunning && reconnecting ? '正在重新连接…' : headlineOf(steps, stations.length, isRunning)}
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-start">
+            <span className={cn('min-w-0 wrap-anywhere', isRunning && 'text-shimmer')} role={isRunning ? 'status' : undefined}>
+              {isRunning && reconnecting ? '正在重新连接…' : headlineOf(steps, stations.length, isRunning)}
+            </span>
+            {isRunning && <RunElapsed messageId={messageId} />}
           </span>
-          {isRunning && <RunElapsed messageId={messageId} />}
           <ChevronRightIcon className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/process:rotate-90" aria-hidden />
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="-ms-1.5 flex flex-col py-1">
+          <div className="@container flex flex-col border-s border-border ps-1.5 ms-2.5">
             {steps.map((step) => (
               <StepRow key={step.toolCallId} step={step} onOpenStation={toggleStation} />
             ))}
@@ -306,33 +323,6 @@ export const InvestigationProcess: FC = () => {
         )}
       </AnimatePresence>
 
-      {failures.length > 0 && (
-        <Collapsible open={showFailures} onOpenChange={setShowFailures}>
-          <CollapsibleTrigger className="group/failures flex min-h-9 items-center gap-2 text-start text-sm text-muted-foreground">
-            {failures.length} 项查询未完成
-            <ChevronRightIcon className="size-3.5 transition-transform duration-200 group-data-[state=open]/failures:rotate-90" aria-hidden />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="space-y-1.5 text-sm text-muted-foreground">
-            {failures.map((step) => {
-              const message = step.envelope!.error!.message;
-              const subject = step.detail ? `${step.label} · ${step.detail}` : step.label;
-              return (
-                <p key={step.toolCallId} className="leading-relaxed wrap-break-word">
-                  <span className="text-foreground">{subject}</span>：{message}
-                </p>
-              );
-            })}
-            {!isRunning && (
-              <ActionBarPrimitive.Reload asChild>
-                <Button type="button" variant="outline" size="sm">
-                  <RefreshCwIcon aria-hidden />重新生成
-                </Button>
-              </ActionBarPrimitive.Reload>
-            )}
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-
       {!isRunning && conclusions && (
         <div className="animate-in fade-in duration-200">
           <ConclusionStatusStrip conclusions={conclusions} />
@@ -343,30 +333,32 @@ export const InvestigationProcess: FC = () => {
           {stations.slice(0, MAX_VISIBLE_STATIONS).map((station) => {
             const isSelected = selection?.messageId === messageId && selection.stationId === station.id;
             return (
-              <button
+              <Button
+                variant="outline"
                 key={station.id}
                 type="button"
                 aria-label={`查看 ${station.name} 的依据`}
                 aria-pressed={isSelected}
                 onClick={() => toggleStation(station.id)}
                 className={cn(
-                  'flex min-h-9 max-w-full items-center gap-2 rounded-full border px-3 text-sm transition hover:bg-muted active:scale-98 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'max-w-full rounded-full px-3 font-normal shadow-none',
                   isSelected && 'border-foreground/40 bg-muted',
                 )}
               >
                 <span className="min-w-0 truncate">{station.name}</span>
                 <StationSparkline station={station} />
-              </button>
+              </Button>
             );
           })}
           {stations.length > MAX_VISIBLE_STATIONS && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => setIsExpanded(true)}
-              className="flex min-h-9 items-center rounded-full px-2 text-sm text-muted-foreground transition hover:text-foreground active:scale-98 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="rounded-full px-2 text-muted-foreground"
             >
               另外 {stations.length - MAX_VISIBLE_STATIONS} 个
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -380,7 +372,8 @@ export const InvestigationIndicator: FC = () => {
   const hasToolCall = useAuiState((state) => state.message.parts.some((part) => part.type === 'tool-call'));
   if (hasToolCall) return null;
   return (
-    <span className="flex items-center gap-2 text-sm">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+      <StepIcon state="running" />
       <span role="status" className="text-shimmer">{reconnecting ? '正在重新连接…' : '正在分析问题…'}</span>
       <RunElapsed messageId={messageId} />
     </span>

@@ -7,6 +7,7 @@ import { NavigationProvider } from '@/app/navigation';
 import { Button } from '@/components/ui/button';
 import { SessionUndoProvider, useSessionUndo } from '@/components/ui/motion-primitives';
 import { InspectionProvider } from '@/features/inspection/InspectionContext';
+import { MapLayerControl } from '@/features/monitoring/MapLayerControl';
 import { StationsPage } from '@/features/stations/StationsPage';
 import { AssistantProvider } from '@/app/providers/AssistantProvider';
 import type { LmaClient, Station } from '@/services/api';
@@ -27,6 +28,22 @@ describe('UI 体验与动效约束回归测试', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('底图支持方向键切换，切换底图保留路网偏好，路网可独立关闭', async () => {
+    const onChange = vi.fn();
+    const selection = { baseLayer: 'satellite' as const, showRoads: true };
+    render(<MapLayerControl selection={selection} onChange={onChange} />);
+
+    const satellite = screen.getByRole('radio', { name: '卫星图' });
+    satellite.focus();
+    fireEvent.keyDown(satellite, { key: 'ArrowRight' });
+    await vi.waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith({ baseLayer: 'road', showRoads: true });
+    });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '道路与地名' }));
+    expect(onChange).toHaveBeenLastCalledWith({ baseLayer: 'satellite', showRoads: false });
   });
 
   it('主按钮禁用态使用对比清晰的语义底色而非整块褪色', () => {

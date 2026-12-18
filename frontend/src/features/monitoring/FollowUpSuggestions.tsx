@@ -1,6 +1,7 @@
 import { useMemo, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { ArrowUpRightIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useStationInspector } from './StationInspectorContext';
 import { deriveFollowUpSuggestions } from './investigation';
 
@@ -26,10 +27,11 @@ export const FollowUpSuggestions: FC = () => {
     <div
       data-slot="follow-up-suggestions"
       aria-label="可以继续"
-      className="animate-in fade-in ms-1 mt-2 flex flex-wrap gap-1.5 duration-200 sm:ms-2"
+      className="animate-in fade-in mt-3 flex flex-wrap gap-2 duration-200"
     >
       {suggestions.map((item) => (
-        <button
+        <Button
+          variant="outline"
           key={item.label}
           type="button"
           onClick={() => {
@@ -38,11 +40,11 @@ export const FollowUpSuggestions: FC = () => {
             composer.setText(existing.trim() ? existing + '\n' + item.question : item.question);
             composerInputRef.current?.focus();
           }}
-          className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 py-1 text-xs text-muted-foreground transition hover:border-foreground/25 hover:bg-muted hover:text-foreground active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="h-auto min-h-9 max-w-full justify-start rounded-full px-3 py-1.5 text-start font-normal whitespace-normal shadow-none"
         >
-          <span className="truncate">{item.label}</span>
-          <ArrowUpRightIcon className="size-3 shrink-0 opacity-60" aria-hidden />
-        </button>
+          <span className="min-w-0 wrap-anywhere">{item.label}</span>
+          <ArrowUpRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
+        </Button>
       ))}
     </div>
   );

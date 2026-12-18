@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useAuiState } from '@assistant-ui/react';
 import { ChevronLeftIcon, ChevronRightIcon, Maximize2Icon, Minimize2Icon, XIcon } from 'lucide-react';
 import { useOptionalSetFocusStation } from '@/app/providers/LmaClientContext';
@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PanelResizeHandle, usePanelResize } from '@/components/ui/panel-resize-handle';
 import type { EvidenceSource, GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
@@ -591,7 +592,6 @@ export const StationInspector: FC = () => {
   const { selection, selectionVersion, isClosing, isSplit, openStation, closeInspector, finishClose } = useStationInspector();
   const setFocusStation = useOptionalSetFocusStation();
   const panelRef = useRef<HTMLElement>(null);
-  const titleId = useId();
   const resize = usePanelResize({
     storageKey: 'lma-inspector-width',
     defaultWidth: Math.min(640, window.innerWidth * 0.39),
@@ -630,11 +630,11 @@ export const StationInspector: FC = () => {
     }
   }, [hasLostSelection, closeInspector]);
 
-  const isInspectorOpen = hasContent && !isClosing;
+  const isSplitOpen = hasContent && isSplit && !isClosing;
   const onEscapeResizeRef = useRef(resize.onEscapeKeyDown);
   onEscapeResizeRef.current = resize.onEscapeKeyDown;
   useEffect(() => {
-    if (!isInspectorOpen) {
+    if (!isSplitOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -647,13 +647,7 @@ export const StationInspector: FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isInspectorOpen, closeInspector]);
-
-  useEffect(() => {
-    if (hasContent && !isSplit && !isClosing) {
-      panelRef.current?.focus({ preventScroll: true });
-    }
-  }, [hasContent, isSplit, isClosing]);
+  }, [isSplitOpen, closeInspector]);
 
   if (!selection || !hasContent) {
     return null;
@@ -662,53 +656,72 @@ export const StationInspector: FC = () => {
   const titleText = station ? station.name : evidence!.title;
   const close = () => closeInspector();
   const viewKey = station ? `${selection.messageId}:${station.id}` : `${selection.messageId}:${selection.toolCallId}`;
-  const title = <h2 id={titleId} className="min-w-0 truncate text-base font-medium">{titleText}</h2>;
+  const heading = <h2 className="min-w-0 truncate text-base font-medium">{titleText}</h2>;
+  const title = isSplit ? heading : <SheetTitle asChild>{heading}</SheetTitle>;
+  const content = station ? (
+    <InspectorBody
+      key={viewKey}
+      viewKey={viewKey}
+      selectionVersion={selectionVersion}
+      station={station}
+      focusToolCallId={selection.toolCallId}
+      stations={stations}
+      title={title}
+      onSelectStation={(stationId) => openStation({ messageId: selection.messageId, stationId })}
+      onClose={close}
+    />
+  ) : (
+    <EvidenceBody key={viewKey} stations={stations} envelope={evidence!.envelope} title={title} onClose={close} />
+  );
+
+  if (!isSplit) {
+    return (
+      <Sheet open={!isClosing} onOpenChange={(open) => {
+        if (!open) {
+          closeInspector();
+        }
+      }}>
+        <SheetContent
+          data-station-inspector=""
+          aria-describedby={undefined}
+          showCloseButton={false}
+          className="w-full gap-0 border-0 pt-[env(safe-area-inset-top)] shadow-none outline-none sm:max-w-none"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.target as HTMLElement).focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => {
+            // 返回原引用或带有追问对象的输入框，由调查上下文恢复焦点和阅读位置。
+            event.preventDefault();
+            if (isClosing) {
+              finishClose();
+            }
+          }}
+        >
+          {content}
+        </SheetContent>
+      </Sheet>
+    );
+  }
 
   return (
     <aside
-      id={isSplit ? 'station-evidence' : undefined}
+      id="station-evidence"
       ref={panelRef}
-      tabIndex={!isSplit ? -1 : undefined}
-      role={!isSplit ? 'dialog' : undefined}
-      aria-modal={!isSplit ? true : undefined}
-      aria-labelledby={!isSplit ? titleId : undefined}
-      aria-label={isSplit ? `${titleText} 依据` : undefined}
+      aria-label={`${titleText} 依据`}
       data-station-inspector=""
       data-state={isClosing ? 'closed' : 'open'}
       inert={isClosing}
       onTransitionEnd={(event) => {
-        if (isClosing && isSplit && event.target === event.currentTarget && event.propertyName === 'width') {
+        if (isClosing && event.target === event.currentTarget && event.propertyName === 'width') {
           finishClose();
         }
       }}
-      onAnimationEnd={(event) => {
-        if (isClosing && !isSplit && event.target === event.currentTarget) {
-          finishClose();
-        }
-      }}
-      style={isSplit ? resize.style : undefined}
-      className={
-        isSplit
-          ? 'inspector-panel relative flex h-full min-w-0 flex-col border-l bg-background pt-[env(safe-area-inset-top)]'
-          : 'inspector-overlay fixed inset-0 z-50 flex flex-col bg-background pt-[env(safe-area-inset-top)] outline-none'
-      }
+      style={resize.style}
+      className="inspector-panel relative flex h-full min-w-0 flex-col border-l bg-background pt-[env(safe-area-inset-top)]"
     >
-      {isSplit && <PanelResizeHandle label="调整聊天与依据宽度" panelId="station-evidence" edge="left" {...resize.handleProps} />}
-      {!station ? (
-        <EvidenceBody key={viewKey} stations={stations} envelope={evidence!.envelope} title={title} onClose={close} />
-      ) : (
-        <InspectorBody
-          key={viewKey}
-          viewKey={viewKey}
-          selectionVersion={selectionVersion}
-          station={station}
-          focusToolCallId={selection.toolCallId}
-          stations={stations}
-          title={title}
-          onSelectStation={(stationId) => openStation({ messageId: selection.messageId, stationId })}
-          onClose={close}
-        />
-      )}
+      <PanelResizeHandle label="调整聊天与依据宽度" panelId="station-evidence" edge="left" {...resize.handleProps} />
+      {content}
     </aside>
   );
 };

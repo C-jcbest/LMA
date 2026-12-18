@@ -3,7 +3,9 @@ import { lazy, Suspense, useMemo, useState, type FC } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { useNavigation } from '@/app/navigation';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/search-input';
+import { Alert } from '@/components/ui/alert';
+import { Empty } from '@/components/ui/empty';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useInspection } from '@/features/inspection/InspectionContext';
@@ -215,10 +217,9 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
             )}
           </div>
           {hasStations && (
-            <Input
-              type="search"
+            <SearchInput
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onValueChange={setSearch}
               aria-label="搜索测点"
               placeholder="搜索测点或分组"
               className="h-9 w-full max-w-full sm:w-64"
@@ -227,10 +228,10 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
         </div>
 
         {hasLoadError && (
-          <p role="alert" className="text-muted-foreground mt-4 text-sm">
+          <Alert className="mt-4 flex items-center justify-between gap-2">
             测点尚未载入。
             <Button type="button" variant="link" className="ms-1 h-auto p-0 align-baseline text-sm text-foreground underline" disabled={isLoading} onClick={reload}>重试</Button>
-          </p>
+          </Alert>
         )}
         {!hasStations && isLoading && (
           <div aria-hidden className="animate-in fade-in fill-mode-both mt-5 space-y-2 [animation-delay:150ms] [animation-duration:200ms]">
@@ -241,7 +242,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
           </div>
         )}
         {!hasStations && !isLoading && !hasLoadError && (
-          <p className="text-muted-foreground mt-4 text-sm">暂无测点。</p>
+          <Empty>暂无测点。</Empty>
         )}
 
         {hasStations && (
@@ -310,7 +311,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
               {visible.map((station) => <StationRow key={station.station_uuid} station={station} />)}
             </ul>
             {visible.length === 0 && (
-              <p className="text-muted-foreground mt-4 text-sm">
+              <Empty>
                 没有符合条件的测点。
                 {activeGroup !== ALL_GROUPS && (search.trim() || filter !== 'all') && (
                   <Button
@@ -325,7 +326,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
                     在全部分组中查看
                   </Button>
                 )}
-              </p>
+              </Empty>
             )}
           </>
         )}

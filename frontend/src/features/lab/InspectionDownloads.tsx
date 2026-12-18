@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { ChevronDown, Download, Loader2 } from 'lucide-react';
+import { ChevronDown, Download } from 'lucide-react';
 import { ReviewFigures } from '../monitoring/ReviewFigures';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LmaClientContext } from '@/app/providers/LmaClientContext';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import type { InspectionReport } from '@/types/envelope';
 import { downloadReport } from '../monitoring/download-report';
@@ -210,7 +211,7 @@ export function InspectionDownloads({ id }: { id: string }) {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" size="sm" disabled={!!busy} aria-busy={!!busy}>
-            {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Download aria-hidden />}
+            {busy ? <Spinner aria-hidden /> : <Download aria-hidden />}
             {busy ? '正在导出' : '导出巡检报告'}
             <ChevronDown aria-hidden />
           </Button>

@@ -268,14 +268,14 @@ const Composer: FC<{ autoFocus: boolean; placeholder: string }> = ({ autoFocus, 
   return (
     <ComposerPrimitive.Root
       data-slot="aui_composer-shell"
-      className="aui-composer-root bg-card focus-within:border-ring relative flex w-full cursor-text flex-wrap items-end gap-2 rounded-(--composer-radius) border py-2 ps-4 pe-2 shadow-xs transition-[border-color]"
+      className="aui-composer-root relative flex w-full cursor-text flex-wrap items-end gap-2 rounded-(--composer-radius) border border-input bg-card py-2.5 ps-3.5 pe-2.5 shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
     >
       <ComposerAskTargets />
       <ComposerPrimitive.Input
         ref={composerInputRef}
         disabled={isLoading}
         placeholder={placeholder}
-        className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-6 outline-none"
+        className="aui-composer-input caret-primary placeholder:text-muted-foreground max-h-48 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-6 outline-none"
         rows={1}
         autoFocus={autoFocus}
         enterKeyHint="send"

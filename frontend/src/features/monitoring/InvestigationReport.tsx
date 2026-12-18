@@ -1,6 +1,7 @@
+import { Spinner } from '@/components/ui/spinner';
 import { lazy, Suspense, useCallback, useMemo, useState, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
-import { CheckIcon, ChevronRightIcon, CopyIcon, DownloadIcon, FileTextIcon, Loader2Icon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, CopyIcon, DownloadIcon, FileTextIcon } from 'lucide-react';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { MorphIcon } from '@/components/ui/motion-primitives';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
@@ -150,7 +151,7 @@ export const AnswerActions: FC = () => {
           setReport(buildReport());
         }}
       >
-        {report ? <Loader2Icon className="animate-spin" /> : <FileTextIcon />}
+        {report ? <Spinner /> : <FileTextIcon />}
       </TooltipIconButton>
       {report && <span role="status" className="text-xs text-muted-foreground">正在生成 PDF…</span>}
       {exportFailed && <span role="alert" className="text-xs text-destructive">PDF 未能导出，请重试</span>}

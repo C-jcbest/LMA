@@ -4,7 +4,7 @@
 
 后端为 FastAPI + LangChain/LangGraph OSS，使用官方 AsyncPostgresSaver 保存会话 checkpoint。前端为 React + assistant-ui，经官方 useLangGraphRuntime 接入 SSE。无需 LangSmith Deployment、Agent Server 或生产许可证；腾讯云资源和模型 API 的费用仍由对应服务计费。
 
-本部署面向单台小型服务器，固定 **一个 Uvicorn worker**，采用异步方式处理并发请求；API 不设置跨会话 Run 数量上限，Uvicorn 不配置 limit_concurrency（官方默认 None）。同一会话只允许一个 Run，重复提交返回 409，避免历史冲突。Run 在进程内后台执行，浏览器断开不会停止它；但运行不具备分布式队列或跨进程接管能力，服务重启后，未结束 Run 显式标为 interrupted，不自动重放请求。重新生成与编辑使用官方 checkpoint fork，界面展示最新回答；用户已选择暂不提供旧回答分支切换。
+本部署面向单台小型服务器，固定 **一个 Uvicorn worker**，采用异步方式处理并发请求；API 不设置跨会话 Run 数量上限，Uvicorn 不配置 limit_concurrency（官方默认 None）。同一会话只允许一个 Run，重复提交返回 409，避免历史冲突。Run 在进程内后台执行，浏览器断开不会停止它；但运行不具备分布式队列或跨进程接管能力，服务重启后，未结束 Run 显式标为 interrupted，不自动重放请求。重新生成与编辑使用官方 checkpoint fork，界面展示最新回答；回答区可在本次重新生成后临时对比上一版正文。
 
 不设置 Run 数量上限不代表资源无限。并发增加时，数据库连接池仍会等待可用连接，模型和监测服务仍受供应商配额约束；可能出现响应变慢、外部 429 或等待超时。后端容器内存上限为 768 MiB，内存耗尽可能导致进程被终止并重启，正在运行的流会中断。单轮模型/工具调用预算和上下文窗口是另一层限制，见 [当前架构](architecture.md#上下文与预算)。
 
@@ -14,6 +14,7 @@
 
 - 入口示例：https://lma.example.invalid ，HTTPS + 应用登录页；实际地址和账号密码由部署管理员提供，不进 Git。
 - 访问保护：/opt/lma/shared/.env 中配置 AUTH_USERNAME（默认 admin）、AUTH_PASSWORD 和至少 32 个字符的 AUTH_SECRET。登录后发放 7 天有效、带签名的 HttpOnly Cookie；修改密码或密钥后所有浏览器需要重新登录。除 /api/health 与 /api/auth/* 外的接口未登录返回 401，部署流水线据此检查 /api/sessions。网关不再使用 Basic Auth。
+- 预览入口 `/preview/` 由主机 nginx 单独提供，静态目录为 `/var/www/lma-preview/`，用 `pnpm --dir frontend build --base=/preview/` 构建。与正式版共用同源 `/api`、登录、会话及浏览器偏好，写操作会影响正式数据。预览路径由主机配置维护，发布正式版不更新预览资源。
 - 主机网关：/etc/nginx/sites-available/lma，模板见 ops/nginx.conf（启用 http2）。模板不随部署自动更新，修改后需在主机上同步并 `nginx -t && systemctl reload nginx`。
 - 前端容器的 nginx 负责静态资源 gzip（不含 SSE）与缓存：`/assets/` 带内容哈希、长期缓存，`index.html` 每次协商。
 - 生产配置：/opt/lma/shared/.env，权限 600，仅由服务器读取；修改后重新部署。

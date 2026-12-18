@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Popover } from 'radix-ui';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Empty } from '@/components/ui/empty';
+import { SearchInput } from '@/components/search-input';
 import { StatusDot } from '@/features/monitoring/status';
 import type { StationDirectoryEntry } from '@/services/api';
 
@@ -56,9 +57,9 @@ export function ComparePicker({ station, options, selected, statusByStation, onC
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content sideOffset={6} collisionPadding={12} className="z-50 w-80 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg">
-          <Input aria-label="搜索对比测点" placeholder="搜索所有分组的移动站" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <SearchInput aria-label="搜索对比测点" placeholder="搜索所有分组的移动站" value={search} onValueChange={setSearch} />
           <div className="mt-2 max-h-64 overflow-y-auto">
-            {results.length === 0 && <p className="p-3 text-sm text-muted-foreground">没有匹配的移动站</p>}
+            {results.length === 0 && <Empty>没有匹配的移动站</Empty>}
             {results.map(({ item, meters }) => {
               const id = item.station_uuid;
               const checked = selected.includes(id);

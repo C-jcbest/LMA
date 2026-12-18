@@ -730,11 +730,6 @@
   to { height: 0; opacity: 0; }
 }
 
-.inspector-overlay[data-state="open"] { animation: evidence-in var(--duration-slow) var(--ease-out); }
-.inspector-overlay[data-state="closed"] { animation: evidence-out var(--duration-base) var(--ease-in); }
-@keyframes evidence-in { from { opacity: 0; transform: translateX(24px); } }
-@keyframes evidence-out { to { opacity: 0; transform: translateX(24px); } }
-
 ::view-transition-old(page-content),
 ::view-transition-new(page-content) {
   animation-duration: 160ms;

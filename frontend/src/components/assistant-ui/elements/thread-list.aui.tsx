@@ -1,5 +1,9 @@
 "use client";
 
+import { SearchInput } from '@/components/search-input';
+import { Alert } from '@/components/ui/alert';
+import { Empty } from '@/components/ui/empty';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSessionUndo } from "@/components/ui/motion-primitives";
@@ -14,14 +18,12 @@ import { useIsSessionUnread, useRunCompletionNotice } from "@/features/notificat
 import { useAui, useAuiState } from '@assistant-ui/react';
 import {
   AlertCircleIcon,
-  Loader2Icon,
   MoreHorizontalIcon,
   PencilIcon,
-  SearchIcon,
   TrashIcon,
 } from "lucide-react";
 import { SessionIndexContext } from "@/app/providers/AssistantProvider";
-import { forwardRef, Fragment, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type FC } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 export const ThreadListLoadError: FC = () => {
   const aui = useAui();
@@ -132,7 +134,15 @@ export function ThreadList({ variant, statusFilter = 'all', search: controlledSe
   }, [recent, items]);
   return (
     <div data-slot="aui_thread-list-root" className="flex h-full min-h-0 flex-col">
-      {!recent && <ThreadListSearch value={search} onValueChange={setSearch} />}
+      {!recent && (
+        <SearchInput
+          value={search}
+          onValueChange={setSearch}
+          aria-label="搜索会话"
+          placeholder="搜索标题或测点"
+          className="mb-3 shrink-0"
+        />
+      )}
       <div data-slot="aui_thread-list-viewport" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-slot="aui_thread-list-items" className="flex flex-col gap-0.5" aria-busy={loading}>
           {grouped ? grouped.map((group) => (
@@ -151,12 +161,12 @@ export function ThreadList({ variant, statusFilter = 'all', search: controlledSe
             <SessionRow key={record.id} record={record} recent={recent} showTime={!recent || duplicates.has(record.name)} onNavigate={onNavigate} />
           ))}
           {loading && items.length === 0 && <Skeleton className="h-8 rounded-md" />}
-          {!recent && isError && <div role="alert" className="p-3 text-sm text-muted-foreground">
+          {!recent && isError && <Alert className="flex items-center justify-between gap-2">
             {search ? '搜索结果尚未载入' : '调查记录尚未载入'}
             <Button variant="ghost" disabled={loading} onClick={() => void refetch()}>重试</Button>
-          </div>}
+          </Alert>}
           {!recent && !loading && !isError && items.length === 0 && (
-            <p className="p-3 text-sm text-muted-foreground">{search || statusFilter !== 'all' ? '未找到相关记录' : '还没有调查记录。'}</p>
+            <Empty>{search || statusFilter !== 'all' ? '未找到相关记录' : '还没有调查记录。'}</Empty>
           )}
           {!recent && hasNextPage && (
             <Button ref={more} variant="ghost" disabled={loading} onClick={() => void fetchNextPage()}>加载更多记录</Button>
@@ -167,37 +177,6 @@ export function ThreadList({ variant, statusFilter = 'all', search: controlledSe
   );
 }
 
-export const ThreadListSearch = forwardRef<
-  HTMLInputElement,
-  Omit<ComponentPropsWithoutRef<typeof Input>, "value" | "onChange"> & {
-    value: string;
-    onValueChange: (value: string) => void;
-  }
->(({ className, value, onValueChange, ...props }, ref) => {
-  return (
-    <div data-slot="aui_thread-list-search" className="relative mb-3 shrink-0 px-0.5">
-      <SearchIcon
-        data-slot="aui_thread-list-search-icon"
-        className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"
-      />
-      <Input
-        ref={ref}
-        type="search"
-        value={value}
-        onChange={(event) => onValueChange(event.target.value)}
-        aria-label="搜索会话"
-        placeholder="搜索标题或测点"
-        className={cn(
-          "h-9 border-transparent bg-muted ps-8 text-sm shadow-none focus-visible:bg-background",
-          className,
-        )}
-        {...props}
-      />
-    </div>
-  );
-});
-
-ThreadListSearch.displayName = "ThreadListSearch";
 
 function SessionRow({ record, recent, showTime, onNavigate }: { record: Pick<Session, 'id' | 'name' | 'conclusions'> & { updated_at?: string }; recent: boolean; showTime: boolean; onNavigate?: () => void }) {
   const aui = useAui();
@@ -265,11 +244,11 @@ function SessionRow({ record, recent, showTime, onNavigate }: { record: Pick<Ses
           )}
         >
           {isRunning ? (
-            <Loader2Icon
+            <Spinner
               aria-hidden
               data-slot="aui_thread-list-item-running"
               className={cn(
-                "text-muted-foreground size-3.5 shrink-0 animate-spin",
+                "text-muted-foreground size-3.5 shrink-0",
                 recent ? "ms-0.5 me-2.5" : "me-2",
               )}
             />

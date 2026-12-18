@@ -60,3 +60,7 @@ active_skills  # 不改写历史问题
 /sessions/conclusions  # 结论随调查分页返回
 RecordSearchResults  # 普通与搜索结果共享列表
 SessionConclusionsProvider  # 会话目录与操作统一维护
+ThreadListSearch  # 会话和测点改用共享搜索框
+inspector-overlay  # 全屏依据由 Sheet 管理
+evidence-in  # 依据进入和退出沿用抽屉动效
+evidence-out  # 依据进入和退出沿用抽屉动效

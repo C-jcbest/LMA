@@ -1,9 +1,10 @@
 import { useEffect, type FC } from 'react';
 import { LocateFixedIcon, MinusIcon, PlusIcon, RouteIcon, XIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Checkbox, RadioGroup } from 'radix-ui';
 import { cn } from 'cn';
 import { EASE_IN, SPRING_SNAPPY } from '@/components/ui/motion-primitives';
-import type { BaseLayer, MapLayerSelection } from './basemap';
+import type { MapLayerSelection } from './basemap';
 
 const GLASS_SURFACE = 'border border-border/70 bg-popover/88 text-popover-foreground shadow-sm backdrop-blur-md';
 
@@ -13,64 +14,62 @@ export function MapLayerControl({ selection, onChange, className }: {
   className?: string;
 }) {
   const isSatellite = selection.baseLayer === 'satellite';
-  const selectBase = (baseLayer: BaseLayer) => onChange({ ...selection, baseLayer });
 
   return (
     <div
       data-map-overlay=""
       className={cn('pointer-events-auto flex items-center gap-1.5', className)}
     >
-      <div
-        role="radiogroup"
+      <RadioGroup.Root
         aria-label="底图"
+        orientation="horizontal"
+        value={selection.baseLayer}
+        onValueChange={(baseLayer) => {
+          if (baseLayer === 'satellite' || baseLayer === 'road') {
+            onChange({ ...selection, baseLayer });
+          }
+        }}
         className={cn('inline-flex items-center rounded-full p-0.5 text-xs', GLASS_SURFACE)}
       >
-        {([
+        {[
           { value: 'satellite', label: '卫星', ariaLabel: '卫星图' },
           { value: 'road', label: '地图', ariaLabel: '普通地图' },
-        ] as const).map((option) => {
-          const active = selection.baseLayer === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-label={option.ariaLabel}
-              aria-checked={active}
-              onClick={() => selectBase(option.value)}
-              className={cn(
-                'relative h-7 rounded-full px-2.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                active ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
+        ].map((option) => (
+          <RadioGroup.Item
+            key={option.value}
+            value={option.value}
+            aria-label={option.ariaLabel}
+            className="h-7 rounded-full px-2.5 font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:bg-foreground data-[state=checked]:text-background"
+          >
+            {option.label}
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
 
       <AnimatePresence initial={false}>
         {isSatellite && (
-          <motion.button
+          <Checkbox.Root
             key="roads-toggle"
-            type="button"
-            role="checkbox"
+            asChild
+            checked={selection.showRoads}
+            onCheckedChange={(checked) => onChange({ ...selection, showRoads: checked === true })}
             aria-label="道路与地名"
-            aria-checked={selection.showRoads}
             title={selection.showRoads ? '隐藏路网地名' : '叠加路网地名'}
-            initial={{ opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1, transition: SPRING_SNAPPY }}
-            exit={{ opacity: 0, scale: 0.92, transition: EASE_IN }}
-            onClick={() => onChange({ ...selection, showRoads: !selection.showRoads })}
-            className={cn(
-              'inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              GLASS_SURFACE,
-              selection.showRoads ? 'border-foreground/30 text-foreground' : 'text-muted-foreground hover:text-foreground',
-            )}
           >
-            <RouteIcon className="size-3.5" aria-hidden />
-            路网
-          </motion.button>
+            <motion.button
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1, transition: SPRING_SNAPPY }}
+              exit={{ opacity: 0, scale: 0.92, transition: EASE_IN }}
+              className={cn(
+                'inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                GLASS_SURFACE,
+                selection.showRoads ? 'border-foreground/30 text-foreground' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <RouteIcon className="size-3.5" aria-hidden />
+              路网
+            </motion.button>
+          </Checkbox.Root>
         )}
       </AnimatePresence>
     </div>

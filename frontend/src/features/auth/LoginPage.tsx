@@ -1,7 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { EyeIcon, EyeOffIcon, Loader2Icon, Mountain } from 'lucide-react';
+import { EyeIcon, EyeOffIcon, Mountain } from 'lucide-react';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
+import { InputGroup, InputGroupInput, InputGroupAddon, InputGroupButton } from '@/components/ui/input-group';
 import { Input } from '@/components/ui/input';
 import { EASE_IN, EASE_OUT, MorphIcon } from '@/components/ui/motion-primitives';
 import type { LmaClient } from '@/services/api';
@@ -78,8 +80,8 @@ export function LoginPage({ client, expired, onSuccess }: { client: LmaClient; e
           </div>
           <div>
             <label htmlFor="login-password" className="mb-1.5 block text-sm text-muted-foreground">密码</label>
-            <div className="relative">
-              <Input
+            <InputGroup className="h-10">
+              <InputGroupInput
                 id="login-password"
                 ref={passwordRef}
                 name="password"
@@ -94,20 +96,22 @@ export function LoginPage({ client, expired, onSuccess }: { client: LmaClient; e
                 disabled={submitting}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? 'login-error' : undefined}
-                className="h-10 pe-10"
+                className="h-full"
               />
-              <button
-                type="button"
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((value) => !value)}
-                className="absolute inset-y-0 end-0 flex w-10 items-center justify-center rounded-e-md text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <MorphIcon activeKey={showPassword ? 'hide' : 'show'}>
-                  {showPassword ? <EyeOffIcon className="size-4" aria-hidden /> : <EyeIcon className="size-4" aria-hidden />}
-                </MorphIcon>
-              </button>
-            </div>
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-sm"
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <MorphIcon activeKey={showPassword ? 'hide' : 'show'}>
+                    {showPassword ? <EyeOffIcon className="size-4" aria-hidden /> : <EyeIcon className="size-4" aria-hidden />}
+                  </MorphIcon>
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
           </div>
         </div>
 
@@ -128,7 +132,7 @@ export function LoginPage({ client, expired, onSuccess }: { client: LmaClient; e
         </AnimatePresence>
 
         <Button type="submit" className="mt-5 h-10 w-full" disabled={submitting || !username.trim() || !password}>
-          {submitting && <Loader2Icon aria-hidden className="size-4 animate-spin" />}
+          {submitting && <Spinner aria-hidden />}
           登录
         </Button>
       </motion.form>

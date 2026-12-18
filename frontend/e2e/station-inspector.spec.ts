@@ -65,6 +65,32 @@ async function openInvestigation(page: Page, width: number, history: readonly un
 const inspector = (page: Page) => page.locator('[data-station-inspector]');
 const stationEntry = (page: Page) => page.getByRole('button', { name: '查看 测试点 A 的依据' });
 
+test('部分查询失败时只标明失败项，重新生成保留在回答操作区', async ({ page }) => {
+  const history = messages.map((message) => {
+    if (message.id !== 'weather-result') {
+      return message;
+    }
+    const reason = '气象数据源暂时无法连接。';
+    return {
+      ...message,
+      artifact: {
+        version: 1, kind: 'acquisition_failure', status: 'error',
+        data: { station_name: '测试点 A', requested_station: '测试点 A', station_uuid: 'test-a', message: reason },
+        error: { code: 'unavailable', category: 'upstream', message: reason, retryable: true },
+      },
+    };
+  });
+  await openInvestigation(page, 320, history);
+  const process = page.locator('[data-slot="investigation"]');
+  const summary = process.getByRole('button', { name: '已完成 2 项 · 1 项失败' });
+  await expect(summary).toHaveAttribute('aria-expanded', 'false');
+  await summary.click();
+  await expect(process.getByText('天气查询失败')).toBeVisible();
+  await expect(process).not.toContainText('气象数据源暂时无法连接');
+  await expect(process.getByRole('button', { name: /重试|重新生成/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '重新生成', exact: true })).toHaveCount(1);
+});
+
 test('320px 测点时间轴可打开并恢复草稿与焦点', async ({ page }) => {
   await openInvestigation(page, 320);
   const input = page.getByRole('textbox', { name: '输入监测问题' });
@@ -222,6 +248,16 @@ test('场地引用定位原始资料，地图不可用和调整面板不影响�
   await expect(roads).toBeChecked();
   const handle = page.getByRole('separator', { name: '调整聊天与依据宽度' });
   const originalWidth = (await inspector(page).boundingBox())!.width;
+  const grip = (await handle.boundingBox())!;
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 5 });
+  await expect.poll(async () => (await inspector(page).boundingBox())!.width).toBeGreaterThan(originalWidth);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(async () => (await inspector(page).boundingBox())!.width).toBeCloseTo(originalWidth, 0);
   await handle.focus();
   await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(async () => (await inspector(page).boundingBox())!.width).toBeLessThan(originalWidth);

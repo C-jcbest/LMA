@@ -25,22 +25,22 @@ export const CONCLUSIONS_TOOL_NAME = 'record_conclusions';
 
 const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
   run_inspection: {
-    kind: 'inspection_brief', running: '正在巡检…', complete: '已完成巡检', failed: '巡检未完成',
+    kind: 'inspection_brief', running: '正在巡检…', complete: '已完成巡检', failed: '巡检失败',
     cancelled: '已停止巡检', emptyNotice: '范围内没有移动站。',
   },
   review_deformation_intervals: {
-    kind: 'navr_review', running: '正在复核长期形变…', complete: '已复核长期形变', failed: '未能复核长期形变',
+    kind: 'navr_review', running: '正在复核长期形变…', complete: '已复核长期形变', failed: '长期形变复核失败',
     cancelled: '已取消复核', emptyNotice: '有效观测不足。',
   },
   sensor: {
-    kind: 'sensor_reading', running: '正在读取传感器…', complete: '已获取传感器观测', failed: '未取得观测',
+    kind: 'sensor_reading', running: '正在读取传感器…', complete: '已获取传感器观测', failed: '传感器读取失败',
     cancelled: '已停止查询', emptyNotice: '没有可用观测。',
   },
   find_stations: {
     kind: 'station_list',
     running: '正在查询监测点…',
     complete: '已查询监测点',
-    failed: '本次未取得测点信息',
+    failed: '测点查询失败',
     cancelled: '已取消查询监测点',
     emptyNotice: '未查询到符合条件的监测点。',
   },
@@ -48,14 +48,14 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
     kind: 'gnss_series',
     running: '正在获取位移数据…',
     complete: '已获取位移数据',
-    failed: '本次未取得位移数据',
+    failed: '位移查询失败',
     cancelled: '已取消获取位移数据',
     emptyNotice: '该时间范围内暂无位移数据。',
   },
   get_station_history: {
     running: '正在读取以往调查结论…',
     complete: '已读取以往调查结论',
-    failed: '以往调查结论未能读取',
+    failed: '历史结论读取失败',
     cancelled: '已取消读取以往结论',
     emptyNotice: '',
   },
@@ -63,7 +63,7 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
     kind: 'computation',
     running: '正在计算…',
     complete: '已完成计算',
-    failed: '计算未完成',
+    failed: '计算失败',
     cancelled: '已取消计算',
     emptyNotice: '',
   },
@@ -71,7 +71,7 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
     kind: 'conclusions',
     running: '正在登记测点结论…',
     complete: '已登记测点结论',
-    failed: '测点结论未登记',
+    failed: '结论登记失败',
     cancelled: '已取消登记结论',
     emptyNotice: '',
   },
@@ -79,7 +79,7 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
     kind: 'weather',
     running: '正在查询天气…',
     complete: '已获取天气',
-    failed: '本次未取得天气',
+    failed: '天气查询失败',
     cancelled: '已取消查询天气',
     emptyNotice: '未查询到符合条件的天气数据。',
   },
@@ -87,7 +87,7 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
     kind: 'site_environment',
     running: '正在获取场地环境信息…',
     complete: '已获取场地环境信息',
-    failed: '本次未取得场地信息',
+    failed: '场地查询失败',
     cancelled: '已取消调查场地环境',
     emptyNotice: '未取得可展示的场地环境信息。',
   },
@@ -96,7 +96,7 @@ const TOOL_PRESENTATIONS: Record<string, ToolPresentation> = {
 const UNKNOWN_TOOL_PRESENTATION: ToolPresentation = {
   running: '正在获取辅助信息…',
   complete: '已完成辅助查询',
-  failed: '本次未取得补充信息',
+  failed: '辅助查询失败',
   cancelled: '已取消辅助查询',
   emptyNotice: '',
 };
@@ -315,7 +315,9 @@ const stepSummary = (envelope: ToolArtifactEnvelope): string | undefined => {
       }
     }
   }
-  if (!best) return `${envelope.data.points.length} 点`;
+  if (!best) {
+    return `${envelope.data.points.length} 个观测时刻`;
+  }
   const sign = best.value > 0 ? '+' : '';
   return `${best.axis} ${sign}${best.value.toFixed(1)} mm`;
 };

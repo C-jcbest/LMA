@@ -2,6 +2,7 @@ import type { FC } from 'react';
 import { useAui, useAuiEvent, useAuiState } from '@assistant-ui/react';
 import { ChartLineIcon, CloudRainIcon, XIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
 import { EASE_IN, SPRING_SNAPPY } from '@/components/ui/motion-primitives';
 import { askTargetLabel, askTargetsOfMessage, askTargetsOfRunConfig, clearAskTargets, removeAskTarget, type AskKind } from './ask-targets';
@@ -41,14 +42,16 @@ export const ComposerAskTargets: FC = () => {
             >
               <TargetIcon kind={target.kind} />
               <span className="min-w-0 truncate">{label}</span>
-              <button
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 type="button"
                 aria-label={`移除追问对象 ${label}`}
                 onClick={() => removeAskTarget(aui, target)}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition hover:bg-background hover:text-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="text-muted-foreground hover:bg-background hover:text-foreground"
               >
                 <XIcon aria-hidden className="size-3.5" />
-              </button>
+              </Button>
             </motion.li>
           );
         })}

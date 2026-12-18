@@ -1,5 +1,5 @@
 import { useDebouncedValue, useSessionPages } from '@/features/records/Sessions';
-import { useEffect, useMemo, useRef, useState, type FC } from 'react';
+import { useEffect, useMemo, useState, type FC } from 'react';
 import { useAui } from '@assistant-ui/react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -8,7 +8,6 @@ import {
   MessageSquareIcon,
   MoonIcon,
   PlusIcon,
-  SearchIcon,
   SunIcon,
 } from 'lucide-react';
 import { useNavigation } from '@/app/navigation';
@@ -17,6 +16,9 @@ import { useTheme } from '@/app/providers/ThemeProvider';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
+import { SearchInput } from '@/components/search-input';
+import { Empty } from '@/components/ui/empty';
+import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
 
 interface CommandItem {
@@ -43,7 +45,6 @@ export const CommandPalette: FC<{
   const debouncedQuery = useDebouncedValue(trimmedQuery);
   const { records } = useSessionPages(debouncedQuery, 'all', open, trimmedQuery);
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const stationsQuery = useQuery({
     queryKey: ['stations'],
@@ -55,7 +56,6 @@ export const CommandPalette: FC<{
     if (open) {
       setQuery('');
       setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
 
@@ -175,14 +175,11 @@ export const CommandPalette: FC<{
       >
         <DialogTitle className="sr-only">快速跳转</DialogTitle>
         <DialogDescription className="sr-only">搜索测点、最近调查或切换页面</DialogDescription>
-        <div className="flex items-center gap-2.5 border-b px-3.5">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <input
-            ref={inputRef}
-            type="search"
+        <div className="flex items-center gap-2 border-b pe-3">
+          <SearchInput
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
+            onValueChange={(value) => {
+              setQuery(value);
               setActiveIndex(0);
             }}
             onKeyDown={(event) => {
@@ -199,25 +196,26 @@ export const CommandPalette: FC<{
             }}
             placeholder="搜索测点、调查记录或操作…"
             aria-label="快速搜索"
-            className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-12 flex-1 border-0 shadow-none dark:bg-transparent"
           />
           <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground sm:inline-block">Esc</kbd>
         </div>
         <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">没有匹配的结果。</p>
+            <Empty>没有匹配的结果。</Empty>
           ) : (
             grouped.map((group) => (
               <div key={group.name} className="mb-1.5 last:mb-0">
                 <p className="px-2.5 py-1 text-xs text-muted-foreground">{group.name}</p>
                 {group.entries.map(({ item, flatIndex }) => (
-                  <button
+                  <Button
+                    variant="ghost"
                     key={item.id}
                     type="button"
                     onMouseEnter={() => setActiveIndex(flatIndex)}
                     onClick={item.onSelect}
                     className={cn(
-                      'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-start text-sm transition-colors',
+                      'h-auto min-h-9 w-full justify-start gap-2.5 px-2.5 py-1.5 text-start font-normal',
                       flatIndex === clampedIndex ? 'bg-muted text-foreground' : 'text-foreground/85 hover:bg-muted/60',
                     )}
                   >
@@ -226,7 +224,7 @@ export const CommandPalette: FC<{
                     {item.meta && (
                       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.meta}</span>
                     )}
-                  </button>
+                  </Button>
                 ))}
               </div>
             ))

@@ -4,6 +4,7 @@ import { CornerDownLeftIcon, Mountain } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { EASE_IN, EASE_OUT } from '@/components/ui/motion-primitives';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
 import { useConversationLoading } from '@/app/providers/AssistantProvider';
@@ -86,25 +87,26 @@ function InvestigationWelcome() {
             {questions.map((question, index) => {
               const parsed = parseSuggestion(question);
               return (
-              <motion.button
-                key={question}
-                type="button"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0, transition: { ...EASE_OUT, delay: index * 0.035 } }}
-                className="group flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm leading-6 text-foreground/85 transition-colors hover:border-border hover:bg-card hover:text-foreground active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  aui.composer().setText(question);
-                  composerInputRef.current?.focus();
-                }}
-              >
-                <span className="min-w-0">
-                  <span className="block">{parsed.headline}</span>
-                  {parsed.meta && (
-                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{parsed.meta}</span>
-                  )}
-                </span>
-                <CornerDownLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-45 transition-opacity group-hover:opacity-100" />
-              </motion.button>
+                <Button key={question} variant="ghost" asChild>
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0, transition: { ...EASE_OUT, delay: index * 0.035 } }}
+                    className="group h-auto min-h-11 w-full justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left leading-6 font-normal whitespace-normal text-foreground/85 hover:border-border hover:bg-card"
+                    onClick={() => {
+                      aui.composer().setText(question);
+                      composerInputRef.current?.focus();
+                    }}
+                  >
+                    <span className="min-w-0">
+                      <span className="block">{parsed.headline}</span>
+                      {parsed.meta && (
+                        <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{parsed.meta}</span>
+                      )}
+                    </span>
+                    <CornerDownLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-45 transition-opacity group-hover:opacity-100" />
+                  </motion.button>
+                </Button>
               );
             })}
           </motion.div>

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, MapPinIcon, Maximize2, Minimize2, PlusIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, MapPinIcon, Maximize2, Minimize2, PlusIcon, XIcon } from 'lucide-react';
 import { PanelResizeHandle, usePanelResize } from '@/components/ui/panel-resize-handle';
 import { useNavigation } from '@/app/navigation';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
@@ -9,6 +9,7 @@ import { useConversationLoading } from '@/app/providers/AssistantProvider';
 import { StationConversation } from './StationConversation';
 import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -728,7 +729,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
                 <option value="fixed">累计水平偏移</option>
               </select>
             )}
-            {isPeersLoading && <Loader2Icon className="size-4 animate-spin" aria-label="加载对比测点" />}
+            {isPeersLoading && <Spinner aria-label="加载对比测点" />}
             {selected.length > 0 && <Button size="sm" variant="ghost" onClick={() => setSelected([])}>退出对比</Button>}
           </div>
         )}

@@ -224,13 +224,14 @@ components:
 - **Style:** 1px `border-input`、透明底（深色主题 `bg-input/30`）、`rounded-md`、`shadow-xs`。
 - **Focus:** 边框变为焦点环色并加 `ring-2 ring-ring/30` 的柔和光晕。
 - **Error / Disabled:** `aria-invalid` 时边框为错误色；禁用 50% 透明。
-- 表单目前只有登录和对话输入，用受控组件即可；出现多字段、需联动校验的表单时，再引入 `react-hook-form` + `zod` + shadcn Form。
+- 搜索用 [SearchInput](frontend/src/components/search-input.tsx)，清空后焦点留在输入框。密码显隐与搜索使用同一套 [InputGroup](frontend/src/components/ui/input-group.tsx)。
+- 调查输入框由 assistant-ui 管理草稿和发送动作。追问对象与文字分行展示，推荐问题只填入输入框，已有草稿时在末尾另起一行。
 
 ### Navigation
 
 - **侧栏**：侧栏灰底，页面入口 36px 高、`rounded-md`，当前页雾灰底加粗；“今日”带需注意计数。
 - **窄导航条**：侧栏收起后保留 48px 宽的图标条，入口位置不变。
-- **抽屉**：窄屏用 [Sheet](frontend/src/components/ui/sheet.tsx) 从左侧滑入，宽度沿用侧栏偏好。
+- **抽屉**：窄屏导航用 [Sheet](frontend/src/components/ui/sheet.tsx) 从左侧滑入，宽度沿用侧栏偏好。全屏依据从右侧打开，关闭后回到原引用或追问输入框。
 
 ### Tabs / Toggle Groups / Tables / Progress
 
@@ -243,7 +244,7 @@ components:
 
 - **加载**：首次读取用骨架屏，延迟 150ms 再淡入，读取很快时不闪；进行中的文字用扫光（`.text-shimmer`）。
 - **空状态**：一句话说明现状，例如“暂无测点。”“还没有调查记录。”，不放插画。
-- **错误**：说明哪部分没载入，并给出重试；局部失败不打断整页（ErrorBoundary 的局部样式）。
+- **错误**：页面列表加载失败用 Alert 提供重试。工具失败只在调查摘要和对应步骤内标明，重新生成留在回答操作区。
 
 ### 交互状态与动效
 

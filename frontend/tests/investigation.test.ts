@@ -231,7 +231,7 @@ describe('调查过程由官方 tool part 派生', () => {
     ]);
     expect(step).toMatchObject({
       state: 'failed',
-      label: '本次未取得位移数据',
+      label: '位移查询失败',
     });
     expect(step).not.toHaveProperty('errorMessage');
   });
@@ -293,7 +293,7 @@ describe('调查过程由官方 tool part 派生', () => {
   it('仅供模型的答复不进入调查过程，真正错误仍然可见', () => {
     expect(stepsOf([toolPart('get_displacement', { artifact: null, result: '基准站不适用形变查询' })])).toEqual([]);
     expect(stepsOf([toolPart('get_displacement', { artifact: null, result: '没有访问权限', isError: true })])[0])
-      .toMatchObject({ state: 'failed', label: '本次未取得位移数据' });
+      .toMatchObject({ state: 'failed', label: '位移查询失败' });
   });
 
   it('未注册工具使用通用文案，不泄露工具名与模型内容', () => {

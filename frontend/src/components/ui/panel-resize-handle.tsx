@@ -1,3 +1,4 @@
+import { motion, type PanInfo } from 'motion/react';
 import {
   useEffect,
   useRef,
@@ -20,7 +21,6 @@ interface PanelResizeOptions {
 
 interface DragState {
   pointerId: number;
-  startX: number;
   startWidth: number;
   width: number;
   maxWidth: number;
@@ -48,7 +48,6 @@ export function usePanelResize({
     return Math.min(maxWidth, Math.max(minWidth, defaultWidth));
   });
   const dragRef = useRef<DragState | null>(null);
-  const frameRef = useRef<number | null>(null);
 
   const constrain = (next: number, available = availableWidth()) => {
     const maximum = Math.min(maxWidth, available);
@@ -62,19 +61,11 @@ export function usePanelResize({
     }
   };
 
-  const cancelFrame = () => {
-    if (frameRef.current !== null) {
-      cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-    }
-  };
-
   const finishDrag = (commit: boolean) => {
     const drag = dragRef.current;
     if (!drag) {
       return;
     }
-    cancelFrame();
     const hasChanged = drag.width !== drag.startWidth;
     const next = commit && hasChanged ? drag.width : width;
     drag.panel.style.setProperty('--panel-width', `${next}px`);
@@ -91,9 +82,6 @@ export function usePanelResize({
   };
 
   useEffect(() => () => {
-    if (frameRef.current !== null) {
-      cancelAnimationFrame(frameRef.current);
-    }
     const drag = dragRef.current;
     if (drag) {
       delete drag.panel.dataset.resizing;
@@ -116,7 +104,6 @@ export function usePanelResize({
     event.currentTarget.setAttribute('aria-valuemax', String(maximum));
     dragRef.current = {
       pointerId: event.pointerId,
-      startX: event.clientX,
       startWidth,
       width: startWidth,
       maxWidth: maximum,
@@ -125,20 +112,16 @@ export function usePanelResize({
     };
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+  // Motion 合并同一帧内的位移。拖动中仅调整面板，松手后再提交偏好宽度。
+  const onPan = (event: globalThis.PointerEvent, { offset }: PanInfo) => {
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) {
       return;
     }
-    const direction = side === 'left' ? 1 : -1;
-    drag.width = constrain(drag.startWidth + (event.clientX - drag.startX) * direction, drag.maxWidth);
-    if (frameRef.current === null) {
-      frameRef.current = requestAnimationFrame(() => {
-        frameRef.current = null;
-        drag.panel.style.setProperty('--panel-width', `${drag.width}px`);
-        drag.handle.setAttribute('aria-valuenow', String(drag.width));
-      });
-    }
+    const delta = side === 'left' ? offset.x : -offset.x;
+    drag.width = constrain(drag.startWidth + delta, drag.maxWidth);
+    drag.panel.style.setProperty('--panel-width', `${drag.width}px`);
+    drag.handle.setAttribute('aria-valuenow', String(drag.width));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -178,7 +161,7 @@ export function usePanelResize({
       'aria-valuemax': maxWidth,
       'aria-valuenow': width,
       onPointerDown,
-      onPointerMove,
+      onPan,
       onPointerUp: () => finishDrag(true),
       onPointerCancel: () => finishDrag(false),
       onLostPointerCapture: () => finishDrag(true),
@@ -196,7 +179,7 @@ type PanelResizeHandleProps = ReturnType<typeof usePanelResize>['handleProps'] &
 
 export function PanelResizeHandle({ label, panelId, edge, ...props }: PanelResizeHandleProps) {
   return (
-    <div
+    <motion.div
       role="separator"
       aria-label={label}
       aria-orientation="vertical"
