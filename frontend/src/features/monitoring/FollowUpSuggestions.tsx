@@ -7,14 +7,15 @@ import { deriveFollowUpSuggestions } from './investigation';
 export const FollowUpSuggestions: FC = () => {
   const aui = useAui();
   const { composerInputRef } = useStationInspector();
-  const isLast = useAuiState((state) => state.message.isLast);
-  const isRunning = useAuiState((state) => state.thread.isRunning);
-  const isError = useAuiState((state) => state.message.status?.type === 'incomplete');
-  const parts = useAuiState((state) => state.message.parts);
+  const parts = useAuiState((state) => (
+    state.message.isLast && !state.thread.isRunning && state.message.status?.type !== 'incomplete'
+      ? state.message.parts
+      : null
+  ));
 
   const suggestions = useMemo(
-    () => (isLast && !isRunning && !isError ? deriveFollowUpSuggestions(parts) : []),
-    [isLast, isRunning, isError, parts],
+    () => (parts ? deriveFollowUpSuggestions(parts) : []),
+    [parts],
   );
 
   if (suggestions.length === 0) {

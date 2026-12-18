@@ -47,6 +47,8 @@ const writeLocation = (location: NavigationLocation) => {
   url.searchParams.delete('station');
   url.searchParams.delete('result');
   url.searchParams.delete('stationThread');
+  url.searchParams.delete('compare');
+  url.searchParams.delete('metric');
   if (location.page === 'station' && location.stationUuid) {
     url.searchParams.set('station', location.stationUuid);
   } else {

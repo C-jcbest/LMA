@@ -124,7 +124,7 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
         resultAnchor && "[&_[data-message-id]]:[content-visibility:visible]",
       )}
       style={{
-        ["--thread-max-width" as string]: "48rem",
+        ["--thread-max-width" as string]: "56rem",
         ["--composer-radius" as string]: "var(--radius-xl)",
       }}
     >
@@ -352,7 +352,7 @@ const AssistantMessage: FC = () => {
       data-message-id={messageId}
       data-slot="aui_assistant-message-root"
       data-role="assistant"
-      className="fade-in slide-in-from-bottom-1 animate-in relative duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
+      className="fade-in slide-in-from-bottom-1 animate-in relative duration-150"
     >
       <div
         data-slot="aui_assistant-message-content"

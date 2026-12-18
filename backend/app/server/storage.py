@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS lma_sessions (
 ALTER TABLE lma_sessions ADD COLUMN IF NOT EXISTS station_uuid text;
 CREATE INDEX IF NOT EXISTS lma_sessions_station ON lma_sessions (station_uuid, updated_at DESC) WHERE station_uuid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS lma_sessions_recent ON lma_sessions (updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS lma_sessions_active_recent ON lma_sessions (updated_at DESC, id DESC) WHERE NOT archived;
 CREATE TABLE IF NOT EXISTS lma_runs (
     id uuid PRIMARY KEY,
     session_id uuid NOT NULL REFERENCES lma_sessions(id) ON DELETE CASCADE,
@@ -231,34 +232,44 @@ class SessionStorage:
             )
             return await cursor.fetchall()
 
-    async def session_status_counts(self) -> dict[str, int]:
-        """各结论状态下的未归档调查数量，口径与 list() 完全一致。"""
+    async def session_status_counts(self, search: str | None = None) -> dict[str, int]:
+        """各结论状态下的未归档调查数量，口径与 list()（含关键词过滤）完全一致。"""
+        query = (search or "").strip()
         counts = {"all": 0, "需人工复核": 0, "持续关注": 0, "数据待核查": 0, "未见明显变化": 0, "none": 0}
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                """WITH classified AS (
-                       SELECT CASE
-                           WHEN top.status IS NULL THEN 'none'
-                           WHEN top.status IN ('数据不足', '暂无法分析') THEN '数据待核查'
-                           ELSE top.status
-                       END AS bucket
-                       FROM lma_sessions s
-                       LEFT JOIN LATERAL (
-                           SELECT r.status
-                           FROM lma_station_results r
-                           WHERE r.session_id = s.id AND r.tool_call_id = (
-                               SELECT tool_call_id FROM lma_station_results
-                               WHERE session_id = s.id ORDER BY created_at DESC, tool_call_id LIMIT 1
-                           )
-                           ORDER BY CASE r.status
+                """WITH latest_call AS (
+                       SELECT DISTINCT ON (session_id) session_id, tool_call_id
+                       FROM lma_station_results
+                       ORDER BY session_id, created_at DESC, tool_call_id
+                   ),
+                   top_status AS (
+                       SELECT DISTINCT ON (r.session_id) r.session_id, r.status
+                       FROM lma_station_results r
+                       JOIN latest_call lc ON lc.session_id = r.session_id AND lc.tool_call_id = r.tool_call_id
+                       ORDER BY r.session_id,
+                           CASE r.status
                                WHEN '需人工复核' THEN 1 WHEN '持续关注' THEN 2
                                WHEN '数据不足' THEN 3 WHEN '暂无法分析' THEN 4 ELSE 5 END,
-                               r.station_name, r.station_uuid
-                           LIMIT 1
-                       ) top ON true
+                           r.station_name, r.station_uuid
+                   ),
+                   classified AS (
+                       SELECT CASE
+                           WHEN t.status IS NULL THEN 'none'
+                           WHEN t.status IN ('数据不足', '暂无法分析') THEN '数据待核查'
+                           ELSE t.status
+                       END AS bucket
+                       FROM lma_sessions s
+                       LEFT JOIN top_status t ON t.session_id = s.id
                        WHERE NOT s.archived
+                         AND (%(q)s = '' OR strpos(lower(s.name), lower(%(q)s)) > 0
+                           OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
+                                      AND strpos(lower(r.station_name), lower(%(q)s)) > 0)
+                           OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
+                                      AND strpos(lower(r.station_name), lower(%(q)s)) > 0))
                    )
                    SELECT bucket, count(*)::int AS total FROM classified GROUP BY bucket""",
+                {"q": query},
             )
             rows = await cursor.fetchall()
         for row in rows:

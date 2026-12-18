@@ -16,7 +16,8 @@ const BASE_FILTER_OPTIONS: readonly { value: SessionStatusFilter; label: string 
 export const RecordsPage: FC = () => {
   const { showConversation } = useNavigation();
   const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
-  const { data: counts } = useSessionCounts();
+  const [search, setSearch] = useState('');
+  const { data: counts } = useSessionCounts(search.trim());
   const filterOptions = useMemo<SegmentedOption[]>(() => (
     BASE_FILTER_OPTIONS.map((option) => ({
       value: option.value,
@@ -38,7 +39,13 @@ export const RecordsPage: FC = () => {
         </div>
       </div>
       <div className="min-h-0 flex-1">
-        <ThreadList variant="all" statusFilter={statusFilter} onNavigate={showConversation} />
+        <ThreadList
+          variant="all"
+          statusFilter={statusFilter}
+          search={search}
+          onSearchChange={setSearch}
+          onNavigate={showConversation}
+        />
       </div>
     </section>
   );

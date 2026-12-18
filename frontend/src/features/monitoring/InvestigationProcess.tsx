@@ -145,7 +145,7 @@ const StepText: FC<{ step: InvestigationStep }> = ({ step }) => (
 );
 
 const STEP_ROW_CLASS = 'flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-start text-sm';
-const STEP_ACTION_CLASS = cn(STEP_ROW_CLASS, 'transition hover:bg-muted active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring');
+const STEP_ACTION_CLASS = cn(STEP_ROW_CLASS, 'transition-colors hover:bg-muted active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring');
 
 const StepRow: FC<{ step: InvestigationStep; onOpenStation: (name: string) => void }> = ({
   step,
@@ -216,7 +216,7 @@ const LiveObservationPill: FC<{ steps: InvestigationStep[]; messageId: string }>
     <button
       type="button"
       onClick={() => openEvidence({ messageId, stationId: step.stationId, toolCallId: step.toolCallId })}
-      className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-1.5 text-start text-xs transition hover:bg-muted active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-1.5 text-start text-xs transition-colors hover:bg-muted active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="font-medium text-foreground">{data.station_name}</span>
       <span className="min-w-0 truncate text-muted-foreground tabular-nums">{seriesLabel(data)}</span>

@@ -232,7 +232,9 @@ const CardShell: FC<CardShellProps> = ({ title, meta, icon: Icon, onOpen, childr
           </button>
         )}
       </figcaption>
-      <CollapsibleContent className={flush ? 'border-t border-border/60' : 'pt-2'}>{children}</CollapsibleContent>
+      <CollapsibleContent>
+        <div className={flush ? 'border-t border-border/60' : 'pt-2 pb-2.5'}>{children}</div>
+      </CollapsibleContent>
     </figure>
     </Collapsible>
   );
@@ -388,13 +390,13 @@ const StepCard: FC<{
 };
 
 const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: (stationId: string) => void }> = ({ stations, onOpenStation }) => {
-  const parts = useAuiState((state) => state.message.parts);
-  const conclusionsByStation = useMemo(() => {
-    const conclusions = findConclusions(parts);
-    return new Map((conclusions?.stations ?? []).map((item) => [item.station_uuid, { status: item.status, reason: item.reason }]));
-  }, [parts]);
-  const mapKey = JSON.stringify(mapContentOf(stations, conclusionsByStation));
-  const { stations: mapStations, references } = useMemo(() => JSON.parse(mapKey) as MapContent, [mapKey]);
+  const conclusions = useAuiState((state) => findConclusions(state.message.parts));
+  const { stations: mapStations, references } = useMemo(() => {
+    const conclusionsByStation = new Map(
+      (conclusions?.stations ?? []).map((item) => [item.station_uuid, { status: item.status, reason: item.reason }]),
+    );
+    return mapContentOf(stations, conclusionsByStation);
+  }, [stations, conclusions]);
   if (mapStations.length === 0) {
     return null;
   }
@@ -425,14 +427,15 @@ export const EvidenceCard: FC<{
   numbers?: Map<string, number>;
 }> = ({ cardId, besideTable, stations: passedStations, steps: passedSteps, numbers: passedNumbers }) => {
   const messageId = useAuiState((state) => state.message.id);
-  const parts = useAuiState((state) => state.message.parts);
+  const needsFallbackParts = !(passedStations && passedSteps && passedNumbers);
+  const parts = useAuiState((state) => (needsFallbackParts ? state.message.parts : null));
   const { openStation, openEvidence } = useStationInspector();
-  const fallbackStations = useMemo(() => (passedStations ? [] : collectStations(parts)), [passedStations, parts]);
+  const fallbackStations = useMemo(() => (passedStations || !parts ? [] : collectStations(parts)), [passedStations, parts]);
   const stations = passedStations ?? fallbackStations;
-  const fallbackSteps = useMemo(() => (passedSteps ? [] : buildSteps(parts, stations)), [passedSteps, parts, stations]);
+  const fallbackSteps = useMemo(() => (passedSteps || !parts ? [] : buildSteps(parts, stations)), [passedSteps, parts, stations]);
   const steps = passedSteps ?? fallbackSteps;
   const numbers = useMemo(
-    () => passedNumbers ?? evidenceNumbers(parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n')),
+    () => passedNumbers ?? evidenceNumbers((parts ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n')),
     [passedNumbers, parts],
   );
 

@@ -50,7 +50,7 @@ function InvestigationWelcome() {
   const stationCount = stationsQuery.data?.length ?? 0;
 
   return (
-    <section aria-label="新调查" className="new-investigation mx-auto flex w-full max-w-xl flex-1 flex-col justify-center py-10 sm:py-16">
+    <section aria-label="新调查" className="new-investigation mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center py-10 sm:py-16">
       <div className="new-investigation-intro mb-7">
         <div className="mb-5 flex size-11 items-center justify-center rounded-xl border bg-card">
           <Mountain aria-hidden className="size-5 text-foreground/80" />
@@ -91,7 +91,7 @@ function InvestigationWelcome() {
                 type="button"
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0, transition: { ...EASE_OUT, delay: index * 0.035 } }}
-                className="group flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm leading-6 text-foreground/85 transition hover:border-border hover:bg-card hover:text-foreground active:scale-99 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm leading-6 text-foreground/85 transition-colors hover:border-border hover:bg-card hover:text-foreground active:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => {
                   aui.composer().setText(question);
                   composerInputRef.current?.focus();

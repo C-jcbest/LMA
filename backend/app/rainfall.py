@@ -5,13 +5,16 @@
 速率对比只陈述过程前后的数值差异，不判断降雨是否导致位移。
 """
 
-import time
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 
-import httpx
-
-from app.open_meteo import ARCHIVE_ENDPOINT, HTTP_TIMEOUT_SECONDS, shared_http_client
+from app.open_meteo import (
+    ARCHIVE_ENDPOINT,
+    HTTP_TIMEOUT_SECONDS,
+    cache_daily_precipitation,
+    get_cached_daily_precipitation,
+    shared_http_client,
+)
 from app.business_time import BUSINESS_TIMEZONE, TIME_FORMAT
 from app.inspection.screening import theil_sen_slope
 
@@ -20,9 +23,6 @@ RESPONSE_WINDOW_DAYS = 7
 _MIN_RATE_POINTS = 4
 _MILLIMETERS_PER_METER = 1000.0
 _AXIS_NAMES = {"n": "北向", "e": "东向", "u": "垂直"}
-
-_CACHE_SECONDS = 6 * 3600
-_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
 
 @dataclass
@@ -39,16 +39,17 @@ class RainEvent:
 
 
 async def daily_rainfall(latitude: float, longitude: float, start: date, end: date) -> list[dict]:
-    """逐日降雨 [{date, value}]，value 缺测时为 None。"""
-    key = (round(latitude, 3), round(longitude, 3), start.isoformat(), end.isoformat())
-    cached = _cache.get(key)
-    if cached and time.monotonic() - cached[0] < _CACHE_SECONDS:
-        return cached[1]
+    """逐日降雨 [{date, value}]，value 缺测时为 None；与天气工具共享有界历史降雨缓存。"""
+    start_iso = start.isoformat()
+    end_iso = end.isoformat()
+    cached = get_cached_daily_precipitation(latitude, longitude, start_iso, end_iso)
+    if cached is not None:
+        return cached
     params = {
         "latitude": latitude,
         "longitude": longitude,
-        "start_date": start.isoformat(),
-        "end_date": end.isoformat(),
+        "start_date": start_iso,
+        "end_date": end_iso,
         "timezone": BUSINESS_TIMEZONE,
         "precipitation_unit": "mm",
         "daily": "precipitation_sum",
@@ -61,7 +62,7 @@ async def daily_rainfall(latitude: float, longitude: float, start: date, end: da
         {"date": day, "value": value if isinstance(value, (int, float)) else None}
         for day, value in zip(daily.get("time", []), daily.get("precipitation_sum", []))
     ]
-    _cache[key] = (time.monotonic(), days)
+    cache_daily_precipitation(latitude, longitude, start_iso, end_iso, days)
     return days
 
 

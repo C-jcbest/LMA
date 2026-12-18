@@ -38,7 +38,9 @@ DAILY_SAMPLE_TIMES = ("15:00",)
 MAX_WINDOW_DAYS = {"hourly": 366, "daily": 3660}
 _BLOCK_DAYS = {"hourly": 30, "daily": 360}
 _BLOCK_EPOCH = datetime(2000, 1, 1)
-_CACHE_TTL_SECONDS = 600
+_CURRENT_BLOCK_TTL_SECONDS = 120
+_HISTORICAL_BLOCK_TTL_SECONDS = 1800
+_MAX_CACHED_BLOCKS = 1024
 _MAX_CACHED_SESSIONS = 32
 _UPSTREAM_CONCURRENCY = 4
 
@@ -96,6 +98,9 @@ def build_platform_client() -> BeidouClient:
         client = BeidouClient(base_url=key[0], username=key[1], password=key[2])
         bucket[key] = client
     return _BorrowedBeidouClient(client)  # type: ignore[return-value]
+
+
+_default_platform_client = build_platform_client
 
 
 async def close_shared_platform_clients() -> None:
@@ -165,16 +170,18 @@ def station_summary(station: Station) -> dict:
 class _Block:
     points: list[GnssDataPoint]
     fetched_at: float
+    ttl_seconds: float = _CURRENT_BLOCK_TTL_SECONDS
 
 
 _STATION_LIST_TTL_SECONDS = 60
 
 
 class _SeriesCache:
-    """一个会话已取得的日历块与短期测点台账；跨运行保留，过期即重新读取。"""
+    """有界日历块与短期测点台账缓存；已结束历史块长缓存，当前进行中块短缓存，过期即重读。"""
 
-    def __init__(self):
-        self.blocks: dict[tuple, _Block] = {}
+    def __init__(self, max_blocks: int = _MAX_CACHED_BLOCKS):
+        self._max_blocks = max_blocks
+        self.blocks: OrderedDict[tuple, _Block] = OrderedDict()
         self.stations_cache: tuple[list[Station], float] | None = None
         self.loop_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, asyncio.Lock]] = WeakKeyDictionary()
 
@@ -185,9 +192,16 @@ class _SeriesCache:
 
     def fresh(self, key: tuple) -> _Block | None:
         block = self.blocks.get(key)
-        if block is None or time.monotonic() - block.fetched_at > _CACHE_TTL_SECONDS:
+        if block is None or time.monotonic() - block.fetched_at > block.ttl_seconds:
             return None
+        self.blocks.move_to_end(key)
         return block
+
+    def store(self, key: tuple, block: _Block) -> None:
+        self.blocks[key] = block
+        self.blocks.move_to_end(key)
+        while len(self.blocks) > self._max_blocks:
+            self.blocks.popitem(last=False)
 
     def fresh_stations(self) -> list[Station] | None:
         if self.stations_cache is None:
@@ -198,12 +212,22 @@ class _SeriesCache:
         return items
 
 
+_platform_caches: dict[tuple[str, str], _SeriesCache] = {}
 _session_caches: OrderedDict[str, _SeriesCache] = OrderedDict()
 
 
-def _cache_for(session_id: str | None) -> _SeriesCache:
+def _cache_for(session_id: str | None, *, shared_platform: bool = False) -> _SeriesCache:
     if session_id is None:
         return _SeriesCache()
+    # 生产默认平台客户端跨测点页、巡检与不同会话共享有界块缓存；自定义或测试替换工厂按会话隔离。
+    if shared_platform:
+        settings = get_settings()
+        platform_key = (settings.beidou_api_base_url, settings.beidou_username)
+        cache = _platform_caches.get(platform_key)
+        if cache is None:
+            cache = _SeriesCache()
+            _platform_caches[platform_key] = cache
+        return cache
     cache = _session_caches.pop(session_id, None) or _SeriesCache()
     _session_caches[session_id] = cache
     while len(_session_caches) > _MAX_CACHED_SESSIONS:
@@ -361,8 +385,9 @@ class MonitoringData:
                     end_time=min(block_end, now).strftime(TIME_FORMAT),
                     sample_times=sample_times,
                 )
-            block = _Block(points=points, fetched_at=time.monotonic())
-            self._cache.blocks[key] = block
+            ttl = _HISTORICAL_BLOCK_TTL_SECONDS if block_end < now else _CURRENT_BLOCK_TTL_SECONDS
+            block = _Block(points=points, fetched_at=time.monotonic(), ttl_seconds=ttl)
+            self._cache.store(key, block)
             return block
 
 
@@ -378,8 +403,10 @@ _current: ContextVar[MonitoringData | None] = ContextVar("lma_monitoring_data", 
 
 @asynccontextmanager
 async def monitoring_scope(session_id: str | None = None, client_factory=None):
-    """一次运行的平台访问范围；退出时关闭连接，会话缓存保留给后续追问。"""
-    data = MonitoringData(_cache_for(session_id), client_factory or build_platform_client)
+    """一次运行的平台访问范围；默认平台客户端跨入口复用历史数据块，退出时关闭局部作用域。"""
+    use_shared = client_factory is None and build_platform_client is _default_platform_client
+    cache = _cache_for(session_id, shared_platform=use_shared)
+    data = MonitoringData(cache, client_factory or build_platform_client)
     token = _current.set(data)
     try:
         yield data

@@ -292,7 +292,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
         <button
           type="button"
           onClick={goStations}
-          className="group/all mt-2 flex min-h-12 w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg px-3 py-2 text-start text-sm text-muted-foreground transition hover:bg-muted active:scale-99 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="group/all mt-2 flex min-h-12 w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg px-3 py-2 text-start text-sm text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           {quietCount > 0 && (
             <span className="inline-flex items-center gap-2"><StatusDot status="未见明显变化" />{quietCount} 个未见明显变化</span>

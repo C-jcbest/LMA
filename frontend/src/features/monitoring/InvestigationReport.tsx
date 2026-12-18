@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type FC } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { CheckIcon, ChevronRightIcon, CopyIcon, DownloadIcon, FileTextIcon, Loader2Icon } from 'lucide-react';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
@@ -14,9 +14,10 @@ import {
   STATUS_PRIORITY,
 } from './investigation';
 import { exportReport } from './report-content';
-import { PrintReport } from './PrintReport';
 import { useStationInspector } from './StationInspectorContext';
 import { StatusDot } from './status';
+
+const PrintReport = lazy(() => import('./PrintReport').then((module) => ({ default: module.PrintReport })));
 
 const orderedStations = (conclusions: ConclusionsArtifactData) =>
   [...conclusions.stations].sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
@@ -156,7 +157,11 @@ export const AnswerActions: FC = () => {
       </TooltipIconButton>
       {report && <span role="status" className="text-xs text-muted-foreground">正在生成 PDF…</span>}
       {exportFailed && <span role="alert" className="text-xs text-destructive">PDF 未能导出，请重试</span>}
-      {report && <PrintReport report={report} onDone={finishPrinting} />}
+      {report && (
+        <Suspense fallback={null}>
+          <PrintReport report={report} onDone={finishPrinting} />
+        </Suspense>
+      )}
     </>
   );
 };

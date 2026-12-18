@@ -68,13 +68,17 @@ function dateBucketLabel(updatedAt: string | undefined, todayKey: string, yester
   return '更早';
 }
 
-export function ThreadList({ variant, statusFilter = 'all', onNavigate }: {
+export function ThreadList({ variant, statusFilter = 'all', search: controlledSearch, onSearchChange, onNavigate }: {
   variant: 'recent' | 'all';
   statusFilter?: SessionStatusFilter;
+  search?: string;
+  onSearchChange?: (next: string) => void;
   onNavigate?: () => void;
 }) {
   const more = useRef<HTMLButtonElement>(null);
-  const [search, setSearch] = useState('');
+  const [internalSearch, setInternalSearch] = useState('');
+  const search = controlledSearch ?? internalSearch;
+  const setSearch = onSearchChange ?? setInternalSearch;
   const recent = variant === 'recent';
   const { records, isError, loading, hasNextPage, fetchNextPage, refetch } = useSessionPages(search.trim(), statusFilter, !recent);
   useEffect(() => {

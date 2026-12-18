@@ -20,7 +20,13 @@ from app.agent.tool_protocol import ToolFailure, ToolInputError, tool_result
 
 from app.agent.retry import is_transient_error
 from app.monitoring_data import MAX_WINDOW_DAYS, monitoring, series_artifact_data, station_coordinates
-from app.open_meteo import ARCHIVE_ENDPOINT, FORECAST_ENDPOINT, HTTP_TIMEOUT_SECONDS, shared_http_client
+from app.open_meteo import (
+    ARCHIVE_ENDPOINT,
+    FORECAST_ENDPOINT,
+    HTTP_TIMEOUT_SECONDS,
+    cache_daily_precipitation,
+    shared_http_client,
+)
 from app.rainfall import HEAVY_RAIN_MM, RESPONSE_WINDOW_DAYS, heavy_rain_events, with_displacement_rates
 from app.business_time import BUSINESS_TIMEZONE, BUSINESS_TZ, TIME_FORMAT, business_now
 
@@ -100,6 +106,19 @@ async def _fetch_json(endpoint: str, params: dict) -> dict:
         _archive_cache.move_to_end(cache_key)
         while len(_archive_cache) > _ARCHIVE_CACHE_MAX_ENTRIES:
             _archive_cache.popitem(last=False)
+        daily = payload.get("daily")
+        if isinstance(daily, dict) and daily.get("time") and daily.get("precipitation_sum"):
+            days = [
+                {"date": day, "value": value if isinstance(value, (int, float)) else None}
+                for day, value in zip(daily["time"], daily["precipitation_sum"])
+            ]
+            cache_daily_precipitation(
+                float(params["latitude"]),
+                float(params["longitude"]),
+                str(params["start_date"]),
+                str(params["end_date"]),
+                days,
+            )
     return payload
 
 

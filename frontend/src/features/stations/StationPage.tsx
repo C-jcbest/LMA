@@ -422,6 +422,39 @@ function retryStationRequest(failures: number, error: Error) {
   return failures === 0;
 }
 
+const VALID_COMPARISON_METRICS = new Set<ComparisonMetric>(['horizontal', 'n', 'e', 'u', 'fixed']);
+
+function readComparisonUrl(stationUuid: string): { selected: string[]; metric: ComparisonMetric } {
+  const params = new URL(window.location.href).searchParams;
+  if (params.get('station') !== stationUuid) {
+    return { selected: [], metric: 'horizontal' };
+  }
+  const rawCompare = params.get('compare') ?? '';
+  const selected = [...new Set(rawCompare.split(',').map((item) => item.trim()).filter((id) => id && id !== stationUuid))].slice(0, 3);
+  const rawMetric = params.get('metric') as ComparisonMetric | null;
+  const metric = rawMetric && VALID_COMPARISON_METRICS.has(rawMetric) ? rawMetric : 'horizontal';
+  return { selected, metric };
+}
+
+function writeComparisonUrl(stationUuid: string, selected: readonly string[], metric: ComparisonMetric): void {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('station') !== stationUuid) return;
+  if (selected.length > 0) {
+    url.searchParams.set('compare', selected.join(','));
+    if (metric !== 'horizontal') {
+      url.searchParams.set('metric', metric);
+    } else {
+      url.searchParams.delete('metric');
+    }
+  } else {
+    url.searchParams.delete('compare');
+    url.searchParams.delete('metric');
+  }
+  if (url.href !== window.location.href) {
+    window.history.replaceState(null, '', url);
+  }
+}
+
 export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningChange: (running: boolean) => void }> = ({ stationUuid, active, onRunningChange }) => {
   const client = useLmaClient();
   const globalAui = useAui();
@@ -444,8 +477,14 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     }
   };
   const [isEditingRange, setIsEditingRange] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [metric, setMetric] = useState<ComparisonMetric>('horizontal');
+  const initialComparison = useMemo(() => readComparisonUrl(stationUuid), [stationUuid]);
+  const [selected, setSelected] = useState<string[]>(initialComparison.selected);
+  const [metric, setMetric] = useState<ComparisonMetric>(initialComparison.metric);
+  useEffect(() => {
+    if (active) {
+      writeComparisonUrl(stationUuid, selected, metric);
+    }
+  }, [active, stationUuid, selected, metric]);
   const [showLocationMap, setShowLocationMap] = useState(false);
   const timelineQuery = useQuery({
     queryKey: ['station-timeline', stationUuid, timeWindow],

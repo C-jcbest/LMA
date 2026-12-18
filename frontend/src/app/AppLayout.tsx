@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useAuiEvent, useAuiState } from '@assistant-ui/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ActivityIcon, ListIcon, Mountain, PanelLeftClose, PanelLeftOpen, PlusIcon, SearchIcon, Settings, SunIcon, type LucideIcon } from 'lucide-react';
@@ -15,18 +15,19 @@ import {
   StationInspectorProvider,
   useStationInspector,
 } from '@/features/monitoring/StationInspectorContext';
-import { RecordsPage } from '@/features/records/RecordsPage';
-import { CommandPalette } from '@/features/navigation/CommandPalette';
 import { SessionsProvider } from '@/features/records/Sessions';
 import { SettingsMenu, type SettingsMenuActions } from '@/features/settings/SettingsMenu';
-import { StationPage } from '@/features/stations/StationPage';
-import { StationsPage } from '@/features/stations/StationsPage';
-import { TodayPage } from '@/features/today/TodayPage';
 import { NewInvestigation } from '@/features/today/NewInvestigation';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from 'cn';
 import { NavigationProvider, useNavigation, type Page } from './navigation';
 import { ThemeProvider } from './providers/ThemeProvider';
+
+const TodayPage = lazy(() => import('@/features/today/TodayPage').then((m) => ({ default: m.TodayPage })));
+const StationsPage = lazy(() => import('@/features/stations/StationsPage').then((m) => ({ default: m.StationsPage })));
+const StationPage = lazy(() => import('@/features/stations/StationPage').then((m) => ({ default: m.StationPage })));
+const RecordsPage = lazy(() => import('@/features/records/RecordsPage').then((m) => ({ default: m.RecordsPage })));
+const CommandPalette = lazy(() => import('@/features/navigation/CommandPalette').then((m) => ({ default: m.CommandPalette })));
 
 export interface AppLayoutProps {
   onOpenSettings?: () => void;
@@ -54,7 +55,7 @@ const NavigationItem: React.FC<{
     aria-current={isCurrent ? 'page' : undefined}
     onClick={onClick}
     className={cn(
-      'relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground active:scale-98 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+      'relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
       isCurrent && 'font-medium text-foreground',
     )}
   >
@@ -262,11 +263,26 @@ const PAGE_TITLES: Record<Exclude<Page, 'home'>, string> = {
 const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }) => {
   const { page, stationUuid, showConversation } = useNavigation();
   const [visitedRecords, setVisitedRecords] = useState(page === 'records');
+  const [visitedStations, setVisitedStations] = useState(page === 'stations');
   useEffect(() => {
     if (page === 'records') {
       setVisitedRecords(true);
     }
+    if (page === 'stations') {
+      setVisitedStations(true);
+    }
   }, [page]);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setIsCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const { selection, isSplit, closeInspector } = useStationInspector();
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const hasRoomForThreeColumns = useMediaQuery('(min-width: 1680px)');
@@ -279,7 +295,6 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
     }
   });
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [runningStations, setRunningStations] = useState<ReadonlySet<string>>(new Set());
   const visibleStation = page === 'station' ? stationUuid : null;
   const mountedStations = new Set(runningStations);
@@ -441,34 +456,44 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
         )}
         <ThreadListLoadError />
         <div className="view-transition-page min-h-0 flex-1 overflow-hidden">
-          {(page === 'home' || page === 'lab') && <TodayPage initialScopedOpen={page === 'lab'} />}
-          {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
-          <div className="h-full" hidden={page !== 'stations'}><StationsPage active={page === 'stations'} /></div>
-          {(visitedRecords || page === 'records') && (
-            <React.Activity mode={page === 'records' ? 'visible' : 'hidden'}>
-              <RecordsPage />
-            </React.Activity>
-          )}
-          {[...mountedStations].map((id) => (
-            <div key={id} className="h-full" hidden={id !== visibleStation}>
-              <StationPage stationUuid={id} active={id === visibleStation} onRunningChange={(running) => {
-                setRunningStations((current) => {
-                  const next = new Set(current);
-                  if (running) {
-                    next.add(id);
-                  } else {
-                    next.delete(id);
-                  }
-                  return next;
-                });
-              }} />
-            </div>
-          ))}
+          <Suspense fallback={null}>
+            {(page === 'home' || page === 'lab') && <TodayPage initialScopedOpen={page === 'lab'} />}
+            {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
+            {(visitedStations || page === 'stations') && (
+              <div className="h-full" hidden={page !== 'stations'}>
+                <StationsPage active={page === 'stations'} />
+              </div>
+            )}
+            {(visitedRecords || page === 'records') && (
+              <React.Activity mode={page === 'records' ? 'visible' : 'hidden'}>
+                <RecordsPage />
+              </React.Activity>
+            )}
+            {[...mountedStations].map((id) => (
+              <div key={id} className="h-full" hidden={id !== visibleStation}>
+                <StationPage stationUuid={id} active={id === visibleStation} onRunningChange={(running) => {
+                  setRunningStations((current) => {
+                    const next = new Set(current);
+                    if (running) {
+                      next.add(id);
+                    } else {
+                      next.delete(id);
+                    }
+                    return next;
+                  });
+                }} />
+              </div>
+            ))}
+          </Suspense>
         </div>
       </main>
 
       <StationInspector />
-      <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} />
+      {isCommandOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} />
+        </Suspense>
+      )}
     </div>
   );
 };

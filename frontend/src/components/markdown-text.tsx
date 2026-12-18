@@ -7,7 +7,6 @@ import {
   type StreamdownTextComponents,
   type StreamdownTextPrimitiveProps,
 } from "@assistant-ui/react-streamdown";
-import { code } from "@streamdown/code";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
@@ -237,10 +236,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   return (
     <StreamdownTextPrimitive
       className={cn("aui-md min-w-0 space-y-0", className)}
-      plugins={{
-        code,
-        ...plugins,
-      }}
+      plugins={plugins}
       components={{
         ...defaultComponents,
         ...components,

@@ -295,6 +295,10 @@ class InspectionApiTests(unittest.TestCase):
         counts = self.client.get("/sessions/counts").json()
         self.assertGreaterEqual(counts["需人工复核"], 1)
         self.assertEqual(counts["all"], sum(value for key, value in counts.items() if key != "all"))
+        filtered_counts = self.client.get("/sessions/counts", params={"search": "测试点 A"}).json()
+        self.assertGreaterEqual(filtered_counts["需人工复核"], 1)
+        empty_counts = self.client.get("/sessions/counts", params={"search": "__no_such_station_999__"}).json()
+        self.assertEqual(empty_counts["all"], 0)
 
         self.assertIsNone(self.client.get("/stations/uuid-基准站 R/timeline").json()["series"])
         self.assertEqual(self.client.get("/stations/uuid-不存在/timeline").status_code, 404)

@@ -221,8 +221,10 @@ export class LmaClient {
     return (await this.request(`/sessions?${query}`, { signal })).json();
   }
 
-  async getSessionCounts(signal?: AbortSignal): Promise<Record<string, number>> {
-    return (await this.request('/sessions/counts', { signal })).json();
+  async getSessionCounts(search?: string, signal?: AbortSignal): Promise<Record<string, number>> {
+    const trimmed = search?.trim();
+    const path = trimmed ? `/sessions/counts?${new URLSearchParams({ search: trimmed })}` : '/sessions/counts';
+    return (await this.request(path, { signal })).json();
   }
 
   async createSession(stationUuid?: string): Promise<Session> {

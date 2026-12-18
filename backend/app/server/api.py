@@ -550,8 +550,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         return await app.state.storage.list(limit, offset, station_uuid, search, status)
 
     @app.get("/sessions/counts")
-    async def session_counts():
-        return await app.state.storage.session_status_counts()
+    async def session_counts(search: str | None = None):
+        return await app.state.storage.session_status_counts(search)
 
     @app.post("/sessions", status_code=201)
     async def create_session(body: SessionCreate):
@@ -706,14 +706,18 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                     pad_begin = datetime.combine(rain_start - timedelta(days=RESPONSE_WINDOW_DAYS), dt_time.min)
                     pad_end = min(datetime.combine(rain_end + timedelta(days=RESPONSE_WINDOW_DAYS + 1), dt_time.min), now_naive)
                     if (pad_end - pad_begin).days <= MAX_WINDOW_DAYS["daily"]:
-                        daily_series = await data.displacement(
-                            station, pad_begin.strftime(TIME_FORMAT), pad_end.strftime(TIME_FORMAT), "daily",
-                        )
-                        events = with_displacement_rates(events, series_artifact_data(daily_series)["points"])
+                        try:
+                            daily_series = await data.displacement(
+                                station, pad_begin.strftime(TIME_FORMAT), pad_end.strftime(TIME_FORMAT), "daily",
+                            )
+                            events = with_displacement_rates(events, series_artifact_data(daily_series)["points"])
+                        except (BeidouApiError, httpx.HTTPError):
+                            # 降雨数据已取得，位移速率补算失败时降级保留降雨与强降雨过程，不整接口 502。
+                            logger.warning("station rainfall displacement rate enrichment failed", exc_info=True)
         except HTTPException:
             raise
         except (BeidouApiError, httpx.HTTPError):
-            logger.warning("station rainfall displacement request failed", exc_info=True)
+            logger.warning("station rainfall lookup failed", exc_info=True)
             raise HTTPException(502, "监测平台数据暂不可用，请稍后重试。") from None
         return rainfall_payload(daily, events)
 
