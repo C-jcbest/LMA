@@ -5,8 +5,7 @@ from statistics import median
 import math
 
 from app.business_time import TIME_FORMAT
-from app.inspection.screening import theil_sen_slope
-from app.observations import finite_number, observation_time, station_reference
+from app.observations import finite_number, observation_time, station_reference, theil_sen_slope
 
 METRIC_NAMES = {
     'n': '北向相对位移N',
@@ -99,16 +98,7 @@ def _event_summary(events: list[dict], cadence_hours: float) -> dict:
     return summary
 
 
-def axis_features(times, values, base=None, cadence_hours=1.0):
-    counts = Counter(times)
-    valid = []
-    duplicate_timestamps = sum(count > 1 for count in counts.values())
-    for time, value in zip(times, values):
-        moment = observation_time(time)
-        number = finite_number(value)
-        if counts[time] == 1 and moment is not None and number is not None:
-            valid.append((moment, number))
-    valid.sort()
+def _axis_features_from_valid(valid, *, duplicate_timestamps=0, base=None, cadence_hours=1.0, include_events=True):
     base = finite_number(base)
     result = {
         'count': len(valid), 'net_change_mm': None, 'robust_slope_mm_day': None,
@@ -140,16 +130,18 @@ def axis_features(times, values, base=None, cadence_hours=1.0):
     result['residual_noise_mm'] = 1.4826 * median(abs(value - residual_center) for value in residuals)
     expected = max(1, round(days[-1] * 24 / cadence_hours) + 1)
     result['trend_supported'] = len(valid) >= 7 and days[-1] * 24 >= cadence_hours * 6 and len(valid) / expected >= .5
-    adjacent = {index for index in range(len(days) - 1)
-                if 0 < (days[index + 1] - days[index]) * 24 <= cadence_hours * 1.5}
-    result['gap_crossing_count'] = len(days) - 1 - len(adjacent)
-    if not adjacent:
+    adjacent_list = [index for index in range(len(days) - 1)
+                     if 0 < (days[index + 1] - days[index]) * 24 <= cadence_hours * 1.5]
+    result['gap_crossing_count'] = len(days) - 1 - len(adjacent_list)
+    if not adjacent_list:
         return result
-    index = max(sorted(adjacent), key=lambda i: abs(mm[i + 1] - mm[i]))
+    index = max(adjacent_list, key=lambda i: abs(mm[i + 1] - mm[i]))
     result['max_step_mm'] = abs(mm[index + 1] - mm[index])
     if result['max_step_mm'] > 0:
         result['max_step_time'] = moments[index + 1].strftime(TIME_FORMAT)
-    events = _candidate_events(moments, mm, adjacent)
+    if not include_events:
+        return result
+    events = _candidate_events(moments, mm, set(adjacent_list))
     result['event_count'] = len(events)
     if events:
         result['event_summary'] = _event_summary(events, cadence_hours)
@@ -159,6 +151,22 @@ def axis_features(times, values, base=None, cadence_hours=1.0):
         primary = strongest[0]
         result['level_shift_mm'] = primary['level_shift_mm']
     return result
+
+
+def axis_features(times, values, base=None, cadence_hours=1.0, *, include_events=True):
+    counts = Counter(times)
+    valid = []
+    duplicate_timestamps = sum(count > 1 for count in counts.values())
+    for time, value in zip(times, values):
+        moment = observation_time(time)
+        number = finite_number(value)
+        if counts[time] == 1 and moment is not None and number is not None:
+            valid.append((moment, number))
+    valid.sort()
+    return _axis_features_from_valid(
+        valid, duplicate_timestamps=duplicate_timestamps, base=base,
+        cadence_hours=cadence_hours, include_events=include_events,
+    )
 
 
 def horizontal_direction(north_mm, east_mm):
@@ -186,15 +194,30 @@ def compare_windows(first, second):
 def common_period_features(stations, axis, cadence_hours=1.0):
     """各方向独立取精确有效时刻交集，不插值或错位匹配。"""
     aligned = {}
+    parsed_times = {}
     for station, points in stations.items():
         counts = Counter(point.data_time for point in points)
-        aligned[station] = {point.data_time: finite_number(getattr(point, axis)) for point in points
-                            if counts[point.data_time] == 1 and observation_time(point.data_time) is not None
-                            and finite_number(getattr(point, axis)) is not None}
+        station_values = {}
+        for point in points:
+            if counts[point.data_time] != 1:
+                continue
+            number = finite_number(getattr(point, axis))
+            if number is None:
+                continue
+            moment = parsed_times.get(point.data_time)
+            if moment is None:
+                moment = observation_time(point.data_time)
+                if moment is None:
+                    continue
+                parsed_times[point.data_time] = moment
+            station_values[point.data_time] = number
+        aligned[station] = station_values
     common = sorted(set.intersection(*(set(values) for values in aligned.values()))) if aligned else []
+    common_moments = [parsed_times[time] for time in common]
     result = {}
     for station, values in aligned.items():
-        feature = axis_features(common, [values[time] for time in common], cadence_hours=cadence_hours)
+        valid = sorted(zip(common_moments, (values[time] for time in common)))
+        feature = _axis_features_from_valid(valid, cadence_hours=cadence_hours)
         feature['metric_name'] = METRIC_NAMES[axis]
         feature['sample_set'] = {'scope': 'common_period', 'station_uuid': station, 'axis': axis,
                                  'station_uuids': list(stations)}
@@ -202,25 +225,44 @@ def common_period_features(stations, axis, cadence_hours=1.0):
     return result
 
 
-def window_features(points, station, begin_time, end_time, cadence_hours=1.0, scope='window'):
-    """顶层 features 始终为该站全查询窗，分窗和共同样本有独立范围。"""
+def window_features(
+    points, station, begin_time, end_time, cadence_hours=1.0, scope='window',
+    *, axes=('n', 'e', 'u', 'h', 'd'), include_events=True,
+):
+    """顶层 features 始终为该站全查询窗，分窗和共同样本有独立范围；时间戳只解析一次。"""
     reference = station_reference(station)
-    times = [point.data_time for point in points]
+    counts = Counter(point.data_time for point in points)
+    duplicate_timestamps = sum(count > 1 for count in counts.values())
+    parsed: list[tuple] = []
+    for point in points:
+        if counts[point.data_time] != 1:
+            continue
+        moment = observation_time(point.data_time)
+        if moment is not None:
+            parsed.append((moment, point))
+    parsed.sort(key=lambda item: item[0])
     features = {}
-    for axis in ('n', 'e', 'u', 'h', 'd'):
+    for axis in axes:
+        valid = []
         if axis in reference:
-            values = [getattr(point, axis) for point in points]
             base = reference[axis]
+            for moment, point in parsed:
+                number = finite_number(getattr(point, axis))
+                if number is not None:
+                    valid.append((moment, number))
         else:
             components = ('n', 'e') if axis == 'h' else ('n', 'e', 'u')
-            values = []
-            for point in points:
-                if any(reference[key] is None or finite_number(getattr(point, key)) is None for key in components):
-                    values.append(None)
-                else:
-                    values.append(math.sqrt(sum((float(getattr(point, key)) - reference[key]) ** 2 for key in components)))
-            base = 0 if all(reference[key] is not None for key in components) else None
-        feature = axis_features(times, values, base=base, cadence_hours=cadence_hours)
+            has_all_refs = all(reference[key] is not None for key in components)
+            base = 0 if has_all_refs else None
+            if has_all_refs:
+                for moment, point in parsed:
+                    coords = [finite_number(getattr(point, key)) for key in components]
+                    if all(c is not None for c in coords):
+                        valid.append((moment, math.sqrt(sum((c - reference[key]) ** 2 for c, key in zip(coords, components)))))
+        feature = _axis_features_from_valid(
+            valid, duplicate_timestamps=duplicate_timestamps, base=base,
+            cadence_hours=cadence_hours, include_events=include_events,
+        )
         feature['metric_name'] = METRIC_NAMES[axis]
         feature['sample_set'] = {'scope': scope, 'station_uuid': station.station_uuid, 'axis': axis,
                                  'requested_begin': begin_time, 'requested_end': end_time}

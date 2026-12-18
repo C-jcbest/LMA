@@ -55,10 +55,10 @@ class StationRecordsMiddleware(AgentMiddleware):
             return None
         focus = question.additional_kwargs.get("lma_context", {}).get("focus_identity")
         if focus:
-            await _finish_short_write(self.storage.record_station_mentions(
+            mention_task = _finish_short_write(self.storage.record_station_mentions(
                 session_id, str(question.id), question.text[:300], {focus["station_uuid"]: focus["station_name"]},
             ))
-            history = await self.storage.station_history(focus["station_uuid"])
+            _, history = await asyncio.gather(mention_task, self.storage.station_history(focus["station_uuid"]))
             if history["conclusions"] or history["latest_inspection"]:
                 snapshot = {
                     "conclusions": history["conclusions"][:1],

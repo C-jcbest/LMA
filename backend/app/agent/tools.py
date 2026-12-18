@@ -11,8 +11,6 @@ from app.agent.tool_protocol import ToolInputError, tool_result
 from app.business_time import TIME_FORMAT
 from app.config import get_settings
 from app.monitoring_data import (
-    BASE_STATION_NOTE,
-    BASE_STATION_TYPE,
     DISPLACEMENT_STATION_TYPES,
     STATION_STATUS_TEXT,
     DisplacementSeries,
@@ -50,8 +48,7 @@ async def find_stations(group_name: str | None = None, station_name: str | None 
     分组请求得到整个分组的测点集合；基准站与中继站没有形变序列。
     """
     async with monitoring() as data:
-        groups = await data.groups()
-        stations = await data.stations()
+        groups, stations = await asyncio.gather(data.groups(), data.stations())
     if group_name:
         matched = match_names(groups, group_name, lambda group: group.group_name)
         if not matched:
@@ -145,12 +142,24 @@ async def get_displacement(
     return tool_result(facts, kind="gnss_series", display=display, observed_at=series.acquired_at)
 
 
-def _split_comparison(series: DisplacementSeries, split_time: str) -> dict:
+def _split_comparison(
+    series: DisplacementSeries,
+    split_time: str,
+    *,
+    axes: tuple[str, ...] = ("n", "e", "u", "h", "d"),
+    include_events: bool = True,
+) -> dict:
     station = series.station
     first = [point for point in series.observations if point.data_time < split_time]
     second = [point for point in series.observations if point.data_time >= split_time]
-    first_features = window_features(first, station, series.begin_time, split_time, series.cadence_hours, "first_window")
-    second_features = window_features(second, station, split_time, series.end_time, series.cadence_hours, "second_window")
+    first_features = window_features(
+        first, station, series.begin_time, split_time, series.cadence_hours, "first_window",
+        axes=axes, include_events=include_events,
+    )
+    second_features = window_features(
+        second, station, split_time, series.end_time, series.cadence_hours, "second_window",
+        axes=axes, include_events=include_events,
+    )
     return {axis: compare_windows(first_features[axis], second_features[axis]) for axis in first_features}
 
 
@@ -282,7 +291,7 @@ def _auto_stage_comparison(series: DisplacementSeries) -> dict | None:
         return None
     split_dt = last_dt - timedelta(days=30) if span_days >= 45 else first_dt + (last_dt - first_dt) / 2
     split_time = split_dt.strftime(TIME_FORMAT)
-    compared = _split_comparison(series, split_time)
+    compared = _split_comparison(series, split_time, axes=("n", "e", "u", "h"), include_events=False)
     axes = {}
     for axis in ("n", "e", "u", "h"):
         item = compared.get(axis)
@@ -311,7 +320,10 @@ def _auto_stage_comparison(series: DisplacementSeries) -> dict | None:
         cutoff_7d = (last_dt - timedelta(days=7)).strftime(TIME_FORMAT)
         tail = [point for point in series.observations if point.data_time >= cutoff_7d]
         if len(tail) >= 3:
-            tail_features = window_features(tail, series.station, tail[0].data_time, tail[-1].data_time, series.cadence_hours, "recent_7d")
+            tail_features = window_features(
+                tail, series.station, tail[0].data_time, tail[-1].data_time, series.cadence_hours, "recent_7d",
+                axes=("n", "e", "u", "h"), include_events=False,
+            )
             recent_7d_axes = {}
             for axis in ("n", "e", "u", "h"):
                 tf = tail_features.get(axis)
@@ -352,7 +364,8 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
     if any(axis in comparisons for axis in features):
         facts["split"] = {
             axis: {
-                "first": _model_feature(comparison["first"]), "second": _model_feature(comparison["second"]),
+                "first": _model_feature(comparison["first"], include_events=axis in _PRIMARY_AXES),
+                "second": _model_feature(comparison["second"], include_events=axis in _PRIMARY_AXES),
                 "velocity_difference_mm_day": _rounded(comparison["velocity_difference_mm_day"]),
                 "comparison_supported": comparison["comparison_supported"],
             }

@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.agent.tool_protocol import ToolFailure, ToolInputError, tool_result
 from app.business_time import TIME_FORMAT
-from app.monitoring_data import match_names, monitoring, monitoring_scope, name_key, station_coordinates
+from app.monitoring_data import DISPLACEMENT_STATION_TYPES, match_names, monitoring, monitoring_scope, name_key, station_coordinates
 from app.navr.review import review_series
 from app.rainfall import daily_rainfall, heavy_rain_events
 
@@ -19,34 +19,49 @@ logger = logging.getLogger(__name__)
 
 
 async def investigate_station(station, now, factory, storage):
-    """单站独立获取历史，辅助证据失败时仍可审阅初筛。"""
+    """单站独立获取历史，三路无依赖取数并发执行，辅助证据失败时仍可审阅初筛。"""
     notes = []
-    async with monitoring_scope(client_factory=factory) as data:
-        start = now - timedelta(days=730)
-        try:
-            series = await data.displacement(station, start.strftime(TIME_FORMAT), now.strftime(TIME_FORMAT), "daily")
-            result = await review_series(series)
-        except Exception:
-            logger.warning("station review unavailable", exc_info=True)
-            result = None
-            notes.append("长序列复核未完成。")
-    if storage:
-        try:
-            history = await storage.station_history(station.station_uuid)
-            if history["conclusions"]:
-                last = history["conclusions"][0]
-                notes.append(f"上次调查 {last['begin_time']} 至 {last['end_time']}：{last['status']}。")
-        except Exception:
-            notes.append("未取得上次调查记录。")
-    latitude, longitude = station_coordinates(station)
-    if latitude is not None and longitude is not None:
-        from app.agent.site import _fetch_terrain
 
+    async def _run_review():
+        async with monitoring_scope(client_factory=factory) as data:
+            start = now - timedelta(days=730)
+            series = await data.displacement(station, start.strftime(TIME_FORMAT), now.strftime(TIME_FORMAT), "daily")
+            return await review_series(series)
+
+    async def _load_history():
+        return await storage.station_history(station.station_uuid) if storage else None
+
+    latitude, longitude = station_coordinates(station)
+    has_coords = latitude is not None and longitude is not None
+    if has_coords:
+        from app.agent.site import _fetch_terrain
         end = now.date() - timedelta(days=1)
-        rain, terrain = await asyncio.gather(
+        review_out, history_out, rain, terrain = await asyncio.gather(
+            _run_review(),
+            _load_history(),
             daily_rainfall(latitude, longitude, end - timedelta(days=89), end),
-            _fetch_terrain(latitude, longitude), return_exceptions=True,
+            _fetch_terrain(latitude, longitude),
+            return_exceptions=True,
         )
+    else:
+        review_out, history_out = await asyncio.gather(_run_review(), _load_history(), return_exceptions=True)
+        rain = terrain = None
+
+    if isinstance(review_out, Exception):
+        logger.warning("station review unavailable", exc_info=review_out)
+        result = None
+        notes.append("长序列复核未完成。")
+    else:
+        result = review_out
+
+    if storage:
+        if isinstance(history_out, Exception):
+            notes.append("未取得上次调查记录。")
+        elif history_out and history_out["conclusions"]:
+            last = history_out["conclusions"][0]
+            notes.append(f"上次调查 {last['begin_time']} 至 {last['end_time']}：{last['status']}。")
+
+    if has_coords:
         if isinstance(rain, Exception) or not any(day["value"] is not None for day in rain):
             notes.append("历史降雨资料不可用。")
         else:
@@ -135,11 +150,11 @@ def inspection_tool(start):
         async with monitoring() as data:
             if scope == "station":
                 station = await data.resolve_station(name)
-                if station.station_type not in {2, 3}:
+                if station.station_type not in DISPLACEMENT_STATION_TYPES:
                     raise ToolInputError("仅对移动站开展巡检。")
                 target["station_uuid"] = station.station_uuid
             if scope == "group":
-                groups = {s.group_uuid: s.group_name for s in await data.stations() if s.station_type in {2, 3}}
+                groups = {s.group_uuid: s.group_name for s in await data.stations() if s.station_type in DISPLACEMENT_STATION_TYPES}
                 matches = match_names(list(groups), name, groups.get)
                 if len(matches) != 1:
                     options = "、".join(groups[key] for key in matches[:10])

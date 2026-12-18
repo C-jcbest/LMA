@@ -25,13 +25,14 @@ from app.inspection.report import investigate_station
 from app.inspection.runner import screen_with_points
 from app.inspection.screening import ScreeningResult, apply_group_checks
 from app.inspection.vision import judge_chart, render_displacement_chart, vision_configured
+from app.monitoring_data import DISPLACEMENT_STATION_TYPES
+from app.observations import AXIS_NAMES
 
 logger = logging.getLogger(__name__)
 
-DISPLACEMENT_STATION_TYPES = {2, 3}
 _UPSTREAM_CONCURRENCY = 4
 _VISION_CONCURRENCY = 2
-_AXIS_LABELS = {"n": "北向", "e": "东向", "u": "垂直"}
+_AXIS_LABELS = AXIS_NAMES
 
 SUMMARY_COMPONENT = "inspection_summary"
 ROW_COMPONENT = "station_row"

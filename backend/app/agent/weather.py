@@ -16,10 +16,11 @@ import time
 import httpx
 from langchain_core.tools import tool
 from app.agent.tool_inputs import WeatherInput
-from app.agent.tool_protocol import ToolFailure, ToolInputError, tool_result
+from app.agent.tool_protocol import ToolFailure, tool_result
 
 from app.agent.retry import is_transient_error
-from app.monitoring_data import MAX_WINDOW_DAYS, monitoring, series_artifact_data, station_coordinates
+from app.monitoring_data import MAX_WINDOW_DAYS, monitoring, station_coordinates
+from app.observations import AXIS_NAMES
 from app.open_meteo import (
     ARCHIVE_ENDPOINT,
     FORECAST_ENDPOINT,
@@ -36,7 +37,7 @@ MAX_HOURLY_VALUES_FOR_MODEL = 168
 MAX_DAILY_VALUES_FOR_MODEL = 30
 _NOTABLE_RAIN_DAY_MM = 10.0
 _NOTABLE_RAIN_EPISODE_MM = 20.0
-_AXIS_LABELS = {"n": "北向", "e": "东向", "u": "垂直"}
+_AXIS_LABELS = AXIS_NAMES
 _ARCHIVE_CACHE_TTL_SECONDS = 6 * 3600
 _ARCHIVE_CACHE_MAX_ENTRIES = 128
 _archive_cache: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
@@ -579,15 +580,18 @@ async def query_weather(
             limitations.append(rain_note)
     facts = {**data, **rain_extra, "limitations": limitations} if limitations else {**data, **rain_extra}
     history_for_model = dict(history_series)
+    history_trimmed = False
     daily_count = len(history_series.get("daily", {}).get("time", []))
     if daily_count > MAX_DAILY_VALUES_FOR_MODEL:
         history_for_model.pop("daily", None)
         history_for_model["daily_summary"] = _summarize_daily_for_model(history_series["daily"])
+        history_trimmed = True
     hourly_count = len(history_series.get("hourly", {}).get("time", []))
     if hourly_count > MAX_HOURLY_VALUES_FOR_MODEL:
         history_for_model.pop("hourly", None)
         history_for_model["hourly_note"] = f"已取得 {hourly_count} 个逐小时降水值，未放入本结果；需要按小时统计时用 compute 读取本依据"
-    if history_for_model != history_series:
+        history_trimmed = True
+    if history_trimmed:
         facts["history"] = history_for_model
     return tool_result(
         facts, kind="weather", display=data,

@@ -13,7 +13,7 @@ from typing import Literal, Sequence
 
 from app.beidou.schemas import GnssDataPoint
 from app.business_time import TIME_FORMAT
-from app.observations import finite_number, normalize_observations, observation_quality, sampling_calendar
+from app.observations import AXIS_NAMES, finite_number, normalize_observations, observation_quality, sampling_calendar, theil_sen_slope
 
 Screening = Literal["建议调查", "未见明显变化", "数据不足", "暂无法分析"]
 
@@ -41,7 +41,7 @@ _COMMON_MODE_SHARE = 0.6
 _MIN_COMMON_SPIKE_STATIONS = 2
 _MAX_COMMON_SPIKE_HOURS_LISTED = 3
 
-_AXIS_NAMES = {"n": "北向", "e": "东向", "u": "垂直"}
+_AXIS_NAMES = AXIS_NAMES
 
 
 @dataclass
@@ -82,10 +82,6 @@ class ScreeningResult:
     findings: list[Finding] = field(default_factory=list)
 
 
-def _to_float(value: str | float | int | None) -> float | None:
-    return finite_number(value)
-
-
 def _point_time(point: GnssDataPoint) -> datetime:
     return datetime.strptime(point.data_time, TIME_FORMAT)
 
@@ -99,24 +95,13 @@ def _axis_series(points: Sequence[GnssDataPoint], axis: str, cadence_days: float
     values: list[float] = []
     first: float | None = None
     for point in points:
-        value = _to_float(getattr(point, axis))
+        value = finite_number(getattr(point, axis))
         if value is None:
             continue
         first = value if first is None else first
         days.append((_point_time(point) - start).total_seconds() / 86400)
         values.append((value - first) * _MILLIMETERS_PER_METER)
     return AxisSeries(days, values, cadence_days, start)
-
-
-def theil_sen_slope(days: Sequence[float], values: Sequence[float]) -> float:
-    """每日变化量（mm/day），对异常点稳健。"""
-    slopes = [
-        (values[j] - values[i]) / (days[j] - days[i])
-        for i in range(len(days))
-        for j in range(i + 1, len(days))
-        if days[j] > days[i]
-    ]
-    return median(slopes) if slopes else 0.0
 
 
 def _robust_sigma(values: Sequence[float]) -> float:
@@ -148,11 +133,10 @@ class StepHold:
     returned: bool
 
 
-def _step_hold(series: AxisSeries, index: int, step: float, adjacent: Sequence[int]) -> StepHold:
+def _step_hold(series: AxisSeries, index: int, step: float, adjacent_steps: set[int]) -> StepHold:
     """跳变后连续停在新位置的观测数与时长；遇到缺测即停止计数，returned 表示之后回到了跳变前的水平。"""
     before = series.values[max(0, index - _STEP_PERSISTENCE_POINTS + 1):index + 1]
     level = median(before)
-    adjacent_steps = set(adjacent)
     last = index
     returned = False
     for position in range(index + 1, len(series.values)):
@@ -221,11 +205,12 @@ def _axis_findings(series: AxisSeries, axis: str, window: Window) -> tuple[list[
     steps = [series.values[i + 1] - series.values[i] for i in range(len(series.values) - 1)]
     adjacent = [i for i in range(len(steps))
                 if 0 < series.days[i + 1] - series.days[i] <= series.cadence_days * 1.5]
+    adjacent_set = set(adjacent)
     if len(adjacent) != len(steps):
         add("gap", "quality", f"{name}存在缺测时段")
     for index, change in enumerate(steps):
-        if index not in adjacent and abs(change) > _STEP_NOISE_MULTIPLE * noise:
-            hold = _step_hold(series, index, change, adjacent)
+        if index not in adjacent_set and abs(change) > _STEP_NOISE_MULTIPLE * noise:
+            hold = _step_hold(series, index, change, adjacent_set)
             if _is_held(hold):
                 add("gap_jump", "trigger",
                     f"{name}缺测前后偏移约 {change:+.1f} mm，已保持约 {_duration_text(hold.days)}",
@@ -247,7 +232,7 @@ def _axis_findings(series: AxisSeries, axis: str, window: Window) -> tuple[list[
         emitted_tail = False
         for candidate_index in candidates:
             change = steps[candidate_index]
-            hold = _step_hold(series, candidate_index, change, adjacent)
+            hold = _step_hold(series, candidate_index, change, adjacent_set)
             held_days = round(hold.days, 1)
             if _is_held(hold):
                 if not emitted_held:
@@ -287,10 +272,10 @@ def _cumulative_offset(points: Sequence[GnssDataPoint], reference: dict[str, flo
         if any(finite_number(reference.get(axis)) is None for axis in components):
             continue
         latest = next((point for point in ordered
-                       if all(_to_float(getattr(point, axis)) is not None for axis in components)), None)
+                       if all(finite_number(getattr(point, axis)) is not None for axis in components)), None)
         if latest is None:
             continue
-        changes = [(_to_float(getattr(latest, axis)) - finite_number(reference[axis])) * 1000
+        changes = [(finite_number(getattr(latest, axis)) - finite_number(reference[axis])) * 1000
                    for axis in components]
         value = changes[0] if len(components) == 1 else math.sqrt(sum(change ** 2 for change in changes))
         offsets[metric] = round(value, 1)
@@ -391,7 +376,7 @@ def screen_station(
     metrics["long_quality"] = long_quality
     def last_valid_time(points):
         return max((_point_time(point) for point in points
-                    if any(_to_float(getattr(point, axis)) is not None for axis in _AXIS_NAMES)), default=None)
+                    if any(finite_number(getattr(point, axis)) is not None for axis in _AXIS_NAMES)), default=None)
 
     latest_time = last_valid_time(recent_points)
     last_observed = latest_time or last_valid_time(long_points)

@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from statistics import median
 from threading import Lock
 from typing import Literal, Sequence
 

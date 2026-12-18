@@ -10,6 +10,7 @@ import httpx
 
 from app.beidou.client import BeidouApiError, BeidouClient
 from app.beidou.schemas import GnssDataPoint, Station
+from app.monitoring_data import DAILY_SAMPLE_TIMES, DISPLACEMENT_STATION_TYPES
 from app.observations import comparable_points, coordinate_note, station_reference
 from app.business_time import TIME_FORMAT, business_now
 from app.inspection.screening import (
@@ -24,8 +25,8 @@ from app.server.storage import SessionStorage
 
 logger = logging.getLogger(__name__)
 
-_DISPLACEMENT_STATION_TYPES = {2, 3}
-_LONG_WINDOW_SAMPLE_TIMES = ["15:00"]
+_DISPLACEMENT_STATION_TYPES = DISPLACEMENT_STATION_TYPES
+_LONG_WINDOW_SAMPLE_TIMES = list(DAILY_SAMPLE_TIMES)
 _UPSTREAM_CONCURRENCY = 4
 
 

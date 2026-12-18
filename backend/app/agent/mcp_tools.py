@@ -31,13 +31,14 @@ def sensor_tool(url, name, description, schema):
             raise ToolFailure("外部传感器查询失败，未取得该项观测。") from exc
         if response.isError or not response.structuredContent:
             raise ToolFailure("传感器未返回可核验的结构化观测。")
-        from app.agent.artifacts import SensorReading
-
+        raw = response.structuredContent
+        if not isinstance(raw, dict) or not isinstance(raw.get("observed_at"), str):
+            raise ToolFailure("传感器的时间、读数或单位无效。")
         try:
-            values = SensorReading.model_validate(response.structuredContent).model_dump(mode="json")
+            content, envelope = tool_result(raw, kind="sensor_reading", observed_at=raw["observed_at"])
         except ValueError as exc:
             raise ToolFailure("传感器的时间、读数或单位无效。") from exc
-        return tool_result(values, kind="sensor_reading", observed_at=values["observed_at"])
+        return content, envelope
 
     return StructuredTool.from_function(
         coroutine=read, name="sensor_" + name, description=description,
@@ -45,15 +46,21 @@ def sensor_tool(url, name, description, schema):
     )
 
 
+async def _discover_one(server):
+    try:
+        async with asyncio.timeout(8), session(str(server.url)) as client:
+            return server, (await client.list_tools()).tools
+    except Exception:
+        logger.warning("外部传感器发现失败，未挂载该服务")
+        return server, None
+
+
 async def discover_sensors(servers):
+    discovered = await asyncio.gather(*(_discover_one(server) for server in servers))
     result = []
     seen = set()
-    for server in servers:
-        try:
-            async with asyncio.timeout(8), session(str(server.url)) as client:
-                tools = (await client.list_tools()).tools
-        except Exception:
-            logger.warning("外部传感器发现失败，未挂载该服务")
+    for server, tools in discovered:
+        if tools is None:
             continue
         for item in tools:
             if item.name not in server.tools or not item.annotations or not item.annotations.readOnlyHint:

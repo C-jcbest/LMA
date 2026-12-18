@@ -7,7 +7,7 @@ from langchain_core.tools import InjectedToolCallId
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.business_time import TIME_FORMAT
-from app.monitoring_data import MAX_WINDOW_DAYS
+from app.monitoring_data import DAILY_SAMPLE_TIMES, MAX_WINDOW_DAYS
 
 _MAX_SAMPLE_TIMES = 6
 _MAX_WEATHER_DAYS = MAX_WINDOW_DAYS["hourly"]
@@ -119,7 +119,7 @@ class DisplacementInput(StationInput):
 
     def _daily_start(self, end: datetime) -> datetime:
         # 截止时刻尚未到当天首个采样时刻时，从前一采样日算起。缺测不会延长窗口。
-        first_sample = self.sample_times[0] if self.sample_times else "15:00"
+        first_sample = self.sample_times[0] if self.sample_times else DAILY_SAMPLE_TIMES[0]
         last_day = end.date()
         if end.strftime("%H:%M") < first_sample:
             last_day -= timedelta(days=1)
@@ -156,10 +156,6 @@ class DisplacementInput(StationInput):
         if self.sample_times and self.sampling != "daily":
             raise ValueError("sample_times 只用于 daily 采样")
         return self
-
-
-class ChartInput(TimeWindowInput):
-    tool_call_id: Annotated[str, InjectedToolCallId]
 
 
 class SiteEnvironmentInput(StationInput):

@@ -2,12 +2,15 @@
 
 import math
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import numpy as np
 
 from app.business_time import TIME_FORMAT
 
 AXES = ("n", "e", "u")
+AXIS_NAMES = {"n": "北向", "e": "东向", "u": "垂直"}
 
 
 def finite_number(value):
@@ -18,6 +21,22 @@ def finite_number(value):
     except (TypeError, ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
+
+
+def theil_sen_slope(days: Sequence[float], values: Sequence[float]) -> float:
+    """每日变化量（mm/day），向量化 Theil-Sen 中位斜率，对异常点稳健。"""
+    n = len(days)
+    if n < 2:
+        return 0.0
+    x = np.asarray(days, dtype=np.float64)
+    y = np.asarray(values, dtype=np.float64)
+    idx_i, idx_j = np.triu_indices(n, k=1)
+    dx = x[idx_j] - x[idx_i]
+    mask = dx > 0
+    if not np.any(mask):
+        return 0.0
+    slopes = (y[idx_j[mask]] - y[idx_i[mask]]) / dx[mask]
+    return float(np.median(slopes))
 
 
 def observation_time(value):

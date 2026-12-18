@@ -3,7 +3,7 @@ import json
 from typing import Any
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import ToolException
-from app.agent.artifacts import validate_artifact_data, validate_artifact_envelope
+from app.agent.artifacts import validate_artifact_envelope
 
 
 class ToolFailure(ToolException):
@@ -58,7 +58,7 @@ def tool_error_result(
         "version": 1,
         "kind": kind,
         "status": "error",
-        "data": validate_artifact_data(kind, data),
+        "data": data,
         "error": {
             "code": category,
             "category": category,
@@ -97,7 +97,7 @@ def tool_result(
         "version": 1,
         "kind": kind,
         "status": status,
-        "data": validate_artifact_data(kind, facts if display is None else display),
+        "data": facts if display is None else display,
     }
     if sources is not None:
         envelope["sources"] = sources

@@ -8,7 +8,7 @@
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 
-from app.observations import finite_number
+from app.observations import AXIS_NAMES, finite_number, theil_sen_slope
 from app.open_meteo import (
     ARCHIVE_ENDPOINT,
     HTTP_TIMEOUT_SECONDS,
@@ -17,13 +17,12 @@ from app.open_meteo import (
     shared_http_client,
 )
 from app.business_time import BUSINESS_TIMEZONE, TIME_FORMAT
-from app.inspection.screening import theil_sen_slope
 
 HEAVY_RAIN_MM = 25.0
 RESPONSE_WINDOW_DAYS = 7
 _MIN_RATE_POINTS = 4
 _MILLIMETERS_PER_METER = 1000.0
-_AXIS_NAMES = {"n": "北向", "e": "东向", "u": "垂直"}
+_AXIS_NAMES = AXIS_NAMES
 
 
 @dataclass

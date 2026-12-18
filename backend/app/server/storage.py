@@ -83,7 +83,34 @@ CREATE TABLE IF NOT EXISTS lma_lab_inspections (
 CREATE INDEX IF NOT EXISTS lma_lab_inspections_recent ON lma_lab_inspections (created_at DESC);
 """
 
+from uuid import uuid4
+
 _HISTORY_LIMIT = 5
+
+# 会话列表与状态计数共用同一套结论优先级和关键词匹配规则，避免双份 SQL 漂移。
+_STATUS_PRIORITY_SQL = """CASE r.status
+    WHEN '需人工复核' THEN 1 WHEN '持续关注' THEN 2
+    WHEN '数据不足' THEN 3 WHEN '暂无法分析' THEN 4 ELSE 5 END"""
+
+_SESSION_SEARCH_SQL = """(%(q)s = '' OR strpos(lower(s.name), lower(%(q)s)) > 0
+    OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
+               AND strpos(lower(r.station_name), lower(%(q)s)) > 0)
+    OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
+               AND strpos(lower(r.station_name), lower(%(q)s)) > 0))"""
+
+
+def _station_screening_row(inspection_id: str, station, result) -> tuple:
+    return (
+        inspection_id,
+        station.station_uuid,
+        station.station_name,
+        station.group_name,
+        result.screening,
+        Jsonb(result.reasons),
+        Jsonb([asdict(finding) for finding in result.findings]),
+        Jsonb(result.metrics),
+        Jsonb(result.trend),
+    )
 
 
 def connection_pool(uri: str, max_size: int = 6) -> AsyncConnectionPool:
@@ -202,14 +229,12 @@ class SessionStorage:
         query = (search or "").strip()
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                """SELECT s.*, latest.conclusions
+                f"""SELECT s.*, latest.conclusions
                    FROM lma_sessions s
                    LEFT JOIN LATERAL (
                        SELECT jsonb_agg(jsonb_build_object(
                            'station_name', r.station_name, 'station_uuid', r.station_uuid, 'status', r.status
-                       ) ORDER BY CASE r.status
-                           WHEN '需人工复核' THEN 1 WHEN '持续关注' THEN 2
-                           WHEN '数据不足' THEN 3 WHEN '暂无法分析' THEN 4 ELSE 5 END,
+                       ) ORDER BY {_STATUS_PRIORITY_SQL},
                            r.station_name, r.station_uuid) AS conclusions
                        FROM lma_station_results r
                        WHERE r.session_id = s.id AND r.tool_call_id = (
@@ -218,11 +243,7 @@ class SessionStorage:
                        )
                    ) latest ON true
                    WHERE NOT s.archived AND (%(station)s::text IS NULL OR s.station_uuid = %(station)s)
-                     AND (%(q)s = '' OR strpos(lower(s.name), lower(%(q)s)) > 0
-                       OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
-                                  AND strpos(lower(r.station_name), lower(%(q)s)) > 0)
-                       OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
-                                  AND strpos(lower(r.station_name), lower(%(q)s)) > 0))
+                     AND {_SESSION_SEARCH_SQL}
                      AND (%(status)s::text IS NULL OR %(status)s = CASE
                        WHEN latest.conclusions IS NULL THEN 'none'
                        WHEN latest.conclusions->0->>'status' IN ('数据不足','暂无法分析') THEN '数据待核查'
@@ -238,7 +259,7 @@ class SessionStorage:
         counts = {"all": 0, "需人工复核": 0, "持续关注": 0, "数据待核查": 0, "未见明显变化": 0, "none": 0}
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                """WITH latest_call AS (
+                f"""WITH latest_call AS (
                        SELECT DISTINCT ON (session_id) session_id, tool_call_id
                        FROM lma_station_results
                        ORDER BY session_id, created_at DESC, tool_call_id
@@ -248,9 +269,7 @@ class SessionStorage:
                        FROM lma_station_results r
                        JOIN latest_call lc ON lc.session_id = r.session_id AND lc.tool_call_id = r.tool_call_id
                        ORDER BY r.session_id,
-                           CASE r.status
-                               WHEN '需人工复核' THEN 1 WHEN '持续关注' THEN 2
-                               WHEN '数据不足' THEN 3 WHEN '暂无法分析' THEN 4 ELSE 5 END,
+                           {_STATUS_PRIORITY_SQL},
                            r.station_name, r.station_uuid
                    ),
                    classified AS (
@@ -262,11 +281,7 @@ class SessionStorage:
                        FROM lma_sessions s
                        LEFT JOIN top_status t ON t.session_id = s.id
                        WHERE NOT s.archived
-                         AND (%(q)s = '' OR strpos(lower(s.name), lower(%(q)s)) > 0
-                           OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
-                                      AND strpos(lower(r.station_name), lower(%(q)s)) > 0)
-                           OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
-                                      AND strpos(lower(r.station_name), lower(%(q)s)) > 0))
+                         AND {_SESSION_SEARCH_SQL}
                    )
                    SELECT bucket, count(*)::int AS total FROM classified GROUP BY bucket""",
                 {"q": query},
@@ -402,16 +417,17 @@ class SessionStorage:
             )
 
     async def save_inspection_stations(self, inspection_id: str, screened: Sequence[tuple]) -> None:
+        if not screened:
+            return
+        rows = [_station_screening_row(inspection_id, station, result) for station, result in screened]
         async with self.pool.connection() as connection:
             async with connection.transaction():
-                for station, result in screened:
-                    await connection.execute(
+                async with connection.cursor() as cursor:
+                    await cursor.executemany(
                         """INSERT INTO lma_inspection_stations
                            (inspection_id, station_uuid, station_name, group_name, screening, reasons, findings, metrics, trend)
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                        (inspection_id, station.station_uuid, station.station_name, station.group_name,
-                         result.screening, Jsonb(result.reasons), Jsonb([asdict(finding) for finding in result.findings]),
-                         Jsonb(result.metrics), Jsonb(result.trend)),
+                        rows,
                     )
 
     async def finish_inspection(self, inspection_id: str, status: str) -> None:
@@ -425,7 +441,6 @@ class SessionStorage:
         """统一巡检落库：全量巡检写入新记录，按组/单站巡检原地更新最近一次成功巡检中的对应测点。"""
         if not screened:
             return
-        from uuid import uuid4
         async with self.pool.connection() as connection:
             async with connection.transaction():
                 target_id: str | None = None
@@ -444,13 +459,14 @@ class SessionStorage:
                            VALUES (%s, 'success', %s, %s, now())""",
                         (target_id, len(screened), len(screened)),
                     )
-                for station, result in screened:
-                    await connection.execute(
+                rows = [(*_station_screening_row(target_id, station, result), recheck) for station, result in screened]
+                async with connection.cursor() as cursor:
+                    await cursor.executemany(
                         """INSERT INTO lma_inspection_stations
                            (inspection_id, station_uuid, station_name, group_name, screening, reasons, findings, metrics, trend, rechecked_at)
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END)
                            ON CONFLICT (inspection_id, station_uuid) DO UPDATE SET
-                              rechecked_at = EXCLUDED.rechecked_at,
+                             rechecked_at = EXCLUDED.rechecked_at,
                              station_name = EXCLUDED.station_name,
                              group_name = EXCLUDED.group_name,
                              screening = EXCLUDED.screening,
@@ -458,9 +474,7 @@ class SessionStorage:
                              findings = EXCLUDED.findings,
                              metrics = EXCLUDED.metrics,
                              trend = EXCLUDED.trend""",
-                        (target_id, station.station_uuid, station.station_name, station.group_name,
-                         result.screening, Jsonb(result.reasons), Jsonb([asdict(finding) for finding in result.findings]),
-                         Jsonb(result.metrics), Jsonb(result.trend), recheck),
+                        rows,
                     )
 
     async def suggestion_sources(self) -> dict:
