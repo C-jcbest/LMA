@@ -93,12 +93,15 @@ export function StationInspectorProvider({ children, canSplit = true }: { childr
   }, []);
 
   const closeInspector = useCallback((options?: { focusComposer?: boolean }) => {
+    if (selection === null) {
+      return;
+    }
     restoreReadingPosition.current = !isSplit && !options?.focusComposer;
     if (options?.focusComposer) {
       focusAfterCloseRef.current = composerInputRef.current;
     }
     setIsClosing(true);
-  }, [isSplit]);
+  }, [selection, isSplit]);
 
   const openEvidence = useCallback((next: EvidenceSelection) => {
     const sameSource = selection?.messageId === next.messageId && selection.toolCallId === next.toolCallId;

@@ -36,6 +36,7 @@ import { NumericalResultView } from './tools/NumericalResultView';
 import { SiteEnvironmentResultView } from './tools/SiteEnvironmentResultView';
 import { StationStatus } from './tools/StationResultView';
 import { timelineAskTarget } from './ask-targets';
+import { sparklinePath } from './TrendLine';
 import { WeatherEvidence } from './WeatherEvidence';
 
 const TimelineChart = lazy(() => import('./TimelineChart'));
@@ -65,34 +66,29 @@ function AxisOverview({ data, axis, select }: {
     <div>
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>窗口净变化（mm）</span>
-        <button type="button" className="rounded px-2 py-1 hover:bg-muted aria-pressed:text-foreground"
+        <button type="button" className="rounded px-2 py-1 hover:bg-muted aria-pressed:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-pressed={!axis} onClick={() => select()}>三向叠加</button>
       </div>
       <div className="grid grid-cols-3 gap-3">
         {METRIC_AXES.map(({ axis: key, label }) => {
           const change = data.summary[key].change;
           const trend = values.map((point) => point[key]);
-          const valid = trend.filter((v): v is number => v !== null);
-          const low = Math.min(...valid);
-          const span = Math.max(...valid) - low || 1;
-          const path = trend.map((value, index) => {
-            if (value === null) return '';
-            const start = !index || trend[index - 1] === null;
-            return (start ? 'M' : 'L') + (index * 120 / (trend.length - 1 || 1)).toFixed(1)
-              + ',' + (27 - 24 * (value - low) / span).toFixed(1);
-          }).join(' ');
+          const hasValid = trend.some((value) => value !== null);
+          const spark = data.summary.gaps.length === 0
+            ? sparklinePath(trend, { width: 120, height: 30, padding: 3 })
+            : null;
           return (
-            <button key={key} type="button" aria-pressed={axis === key} disabled={!valid.length}
+            <button key={key} type="button" aria-pressed={axis === key} disabled={!hasValid}
               onClick={() => select(axis === key ? undefined : key)}
-              className="min-w-0 border-b-2 py-2 text-start transition-colors hover:bg-muted/50"
+              className="min-w-0 rounded-sm border-b-2 py-2 text-start transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               style={{ borderColor: axis === key ? strokes[key] : 'transparent' }}>
               <span className="block text-sm text-muted-foreground">{label}</span>
               <span className="block text-xl font-medium tabular-nums" style={{ color: axis === key ? strokes[key] : undefined }}>
                 {formatMillimeters(change == null ? null : change * MILLIMETERS_PER_METER)}
               </span>
-              {data.summary.gaps.length === 0 && valid.length > 1 && (
+              {spark && (
                 <svg viewBox="0 0 120 30" className="mt-2 h-7 w-full" preserveAspectRatio="none" aria-hidden>
-                  <path d={path} stroke={strokes[key]} strokeWidth="1.5" fill="none" vectorEffect="non-scaling-stroke" />
+                  <path d={spark.path} stroke={strokes[key]} strokeWidth="1.5" fill="none" vectorEffect="non-scaling-stroke" />
                 </svg>
               )}
             </button>
@@ -571,10 +567,10 @@ const EvidenceBody: FC<EvidenceBodyProps> = ({ envelope, stations, title, onClos
       <header className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b px-4 sm:px-6">
         {title}
         <div className="flex shrink-0 items-center">
-          {canExpand && <Button type="button" variant="ghost" size="icon" className="size-10" aria-label={isFullscreen ? '恢复依据分栏' : '展开依据全屏'} onClick={toggleFullscreen}>
+          {canExpand && <Button type="button" variant="ghost" size="icon" className="size-9" aria-label={isFullscreen ? '恢复依据分栏' : '展开依据全屏'} onClick={toggleFullscreen}>
             {isFullscreen ? <Minimize2Icon className="size-4" /> : <Maximize2Icon className="size-4" />}
           </Button>}
-          <Button type="button" variant="ghost" size="icon" className="size-10" aria-label="关闭依据" onClick={onClose}>
+          <Button type="button" variant="ghost" size="icon" className="size-9" aria-label="关闭依据" onClick={onClose}>
             <XIcon className="size-4" />
           </Button>
         </div>

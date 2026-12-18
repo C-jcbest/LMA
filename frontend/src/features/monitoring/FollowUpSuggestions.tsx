@@ -2,12 +2,10 @@ import { useMemo, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { ArrowUpRightIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useStationInspector } from './StationInspectorContext';
 import { deriveFollowUpSuggestions } from './investigation';
 
 export const FollowUpSuggestions: FC = () => {
   const aui = useAui();
-  const { composerInputRef } = useStationInspector();
   const parts = useAuiState((state) => (
     state.message.isLast && !state.thread.isRunning && state.message.status?.type !== 'incomplete'
       ? state.message.parts
@@ -35,10 +33,14 @@ export const FollowUpSuggestions: FC = () => {
           key={item.label}
           type="button"
           onClick={() => {
-            const composer = aui.composer();
-            const existing = composer.getState().text;
-            composer.setText(existing.trim() ? existing + '\n' + item.question : item.question);
-            composerInputRef.current?.focus();
+            const thread = aui.thread();
+            if (thread.getState().isRunning) {
+              return;
+            }
+            thread.append({
+              role: 'user',
+              content: [{ type: 'text', text: item.question }],
+            });
           }}
           className="h-auto min-h-9 max-w-full justify-start rounded-full px-3 py-1.5 text-start font-normal whitespace-normal shadow-none"
         >

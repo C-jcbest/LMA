@@ -5,12 +5,18 @@ import { Alert } from '@/components/ui/alert';
 import { Empty } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from "@/components/ui/input";
-import { useSessionUndo } from "@/components/ui/motion-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useSessionUndo } from '@/features/records/SessionUndo';
 import { useDebouncedValue, useSessionPages, useSessions, type SessionStatusFilter } from '@/features/records/Sessions';
 import type { Session } from '@/services/api';
-import { DropdownMenu } from 'radix-ui';
+import { formatShanghaiDay } from '@/features/monitoring/format';
 import { investigationStatusLabel } from "@/features/monitoring/investigation";
 import { StatusDot } from "@/features/monitoring/status";
 import { cn } from 'cn';
@@ -57,14 +63,11 @@ const recordTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
 });
 
-const shanghaiDayKey = (date: Date) =>
-  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(date);
-
 function dateBucketLabel(updatedAt: string | undefined, todayKey: string, yesterdayKey: string): string {
   if (!updatedAt) return '今天';
   const parsed = new Date(updatedAt);
   if (Number.isNaN(parsed.getTime())) return '更早';
-  const key = shanghaiDayKey(parsed);
+  const key = formatShanghaiDay(parsed);
   if (key >= todayKey) return '今天';
   if (key === yesterdayKey) return '昨天';
   return '更早';
@@ -118,8 +121,8 @@ export function ThreadList({ variant, statusFilter = 'all', search: controlledSe
   const grouped = useMemo(() => {
     if (recent || items.length === 0) return null;
     const now = new Date();
-    const todayKey = shanghaiDayKey(now);
-    const yesterdayKey = shanghaiDayKey(new Date(now.getTime() - 86_400_000));
+    const todayKey = formatShanghaiDay(now);
+    const yesterdayKey = formatShanghaiDay(new Date(now.getTime() - 86_400_000));
     const result: { label: string; rows: typeof items }[] = [];
     for (const item of items) {
       const label = dateBucketLabel(item.updated_at, todayKey, yesterdayKey);
@@ -366,8 +369,8 @@ const ThreadListItemMore: FC<{
   onDelete: () => void;
 }> = ({ isRunning, onRename, onDelete }) => {
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
@@ -377,39 +380,38 @@ const ThreadListItemMore: FC<{
           <MoreHorizontalIcon className="size-3.5" />
           <span className="sr-only">更多选项</span>
         </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-      <DropdownMenu.Content
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
         side="right"
         align="start"
         sideOffset={6}
         data-slot="aui_thread-list-item-more-content"
-        className="bg-popover text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-32 overflow-hidden rounded-xl border p-1.5"
+        className="rounded-xl p-1.5"
       >
-        <DropdownMenu.Item
+        <DropdownMenuItem
           data-slot="aui_thread-list-item-more-item"
-          className="hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
+          className="cursor-pointer rounded-lg px-2.5 py-1.5"
           onSelect={onRename}
         >
-          <PencilIcon className="size-4" />
+          <PencilIcon />
           重命名
-        </DropdownMenu.Item>
-        <DropdownMenu.Item
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          variant="destructive"
           disabled={isRunning}
           data-slot="aui_thread-list-item-more-item"
           title={isRunning ? "分析进行中，暂不可删除" : undefined}
-          className="text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-45"
+          className="cursor-pointer rounded-lg px-2.5 py-1.5"
           onSelect={() => {
             if (!isRunning) {
               onDelete();
             }
           }}
         >
-          <TrashIcon className="size-4" />
+          <TrashIcon />
           {isRunning ? "运行中不可删除" : "删除"}
-        </DropdownMenu.Item>
-      </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };

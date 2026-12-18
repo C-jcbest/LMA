@@ -1,4 +1,4 @@
-import { SessionUndoProvider } from '@/components/ui/motion-primitives';
+import { SessionUndoProvider } from '@/features/records/SessionUndo';
 import type { LmaClient } from '@/services/api';
 import { AppLayout, type AppLayoutProps } from './AppLayout';
 import { AssistantProvider } from './providers/AssistantProvider';

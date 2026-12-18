@@ -99,6 +99,7 @@ export default function StationMap({ stations, references = EMPTY_REFERENCES, on
   const layersRef = useRef<ReturnType<typeof createBaseLayers> | null>(null);
   const [mapError, setMapError] = useState('');
   const [selection, setSelection] = useState<SelectionState | null>(null);
+  const [sizeReady, setSizeReady] = useState(0);
 
   const fitAllMarkers = useCallback(() => {
     const map = mapRef.current;
@@ -110,8 +111,19 @@ export default function StationMap({ stations, references = EMPTY_REFERENCES, on
   useEffect(() => {
     const container = containerRef.current;
     const located = stations.filter(validCoordinates);
-    if (!container || !sdk || located.length === 0 || container.clientWidth === 0 || container.clientHeight === 0) {
+    if (!container || !sdk || located.length === 0) {
       return;
+    }
+    if (container.clientWidth === 0 || container.clientHeight === 0) {
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (container.clientWidth > 0 && container.clientHeight > 0) {
+          observer.disconnect();
+          setSizeReady((value) => value + 1);
+        }
+      });
+      observer.observe(container);
+      return () => observer.disconnect();
     }
     const layers = createBaseLayers(sdk, layerSelectionRef.current);
     layersRef.current = layers;
@@ -246,7 +258,7 @@ export default function StationMap({ stations, references = EMPTY_REFERENCES, on
       allMarkersRef.current = [];
       layersRef.current = null;
     };
-  }, [stations, references, sdk]);
+  }, [stations, references, sdk, sizeReady]);
 
   useEffect(() => {
     layersRef.current?.select(layerSelection);

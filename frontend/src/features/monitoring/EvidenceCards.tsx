@@ -32,6 +32,7 @@ import {
   type InvestigationStep,
   type StationEvidence,
 } from './investigation';
+import { formatGeology } from './format';
 import { mapContentOf } from './map-content';
 import { validCoordinates } from './coordinates';
 import { useStationInspector } from './StationInspectorContext';
@@ -89,18 +90,6 @@ interface CardShellProps {
   children: ReactNode;
 }
 
-const formatGeologyText = (geology: SiteEnvironmentArtifactData['geology']) => {
-  if (!geology) return '暂无地质数据';
-  const uniqueParts: string[] = [];
-  for (const part of [geology.name, geology.lithology, geology.age]) {
-    const trimmed = part?.trim();
-    if (!trimmed) continue;
-    if (uniqueParts.some((existing) => existing === trimmed || existing.includes(trimmed))) continue;
-    uniqueParts.push(trimmed);
-  }
-  return uniqueParts.join(' · ') || '暂无地层名称';
-};
-
 const CompactSiteSummary: FC<{ environment: SiteEnvironmentArtifactData; onOpenMap?: () => void }> = ({ environment, onOpenMap }) => {
   const { center_station: center, terrain, geology } = environment;
   const metrics = [
@@ -123,7 +112,7 @@ const CompactSiteSummary: FC<{ environment: SiteEnvironmentArtifactData; onOpenM
       )}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-2.5 text-xs text-muted-foreground">
         <div className="min-w-0 space-y-0.5">
-          <p className="wrap-break-word text-foreground/90">{formatGeologyText(geology)}</p>
+          <p className="wrap-break-word text-foreground/90">{formatGeology(geology)}</p>
           {validCoordinates(center) && (
             <p className="tabular-nums">WGS84 · {center.latitude.toFixed(5)}, {center.longitude.toFixed(5)}</p>
           )}
@@ -270,9 +259,14 @@ const StepCard: FC<{
       const data = envelope.data;
       return (
         <CardShell icon={ClipboardListIcon} title={data.label} meta={data.total + ' 个测点 · ' + data.attention + ' 个建议调查'} defaultExpanded={defaultExpanded}>
-          {data.rows.filter((row) => row.screening === '建议调查').map((row, i) => (
-            <p key={i}>{row.station_name}　{row.screening}</p>
-          ))}
+          <div className="space-y-1 text-sm">
+            {data.rows.filter((row) => row.screening === '建议调查').map((row, i) => (
+              <p key={i} className="flex items-center justify-between gap-2">
+                <span className="font-medium">{row.station_name}</span>
+                <span className="text-xs text-muted-foreground">{row.screening}</span>
+              </p>
+            ))}
+          </div>
           <InspectionDownloads id={data.inspection_id} />
         </CardShell>
       );
@@ -281,7 +275,10 @@ const StepCard: FC<{
       const data = envelope.data;
       return (
         <CardShell icon={GaugeIcon} title={data.station_name} meta={data.observed_at} defaultExpanded={defaultExpanded}>
-          {data.metric}　{data.value} {data.unit}
+          <p className="flex items-baseline gap-2 text-sm tabular-nums">
+            <span className="text-muted-foreground">{data.metric}</span>
+            <span className="font-medium">{data.value} {data.unit}</span>
+          </p>
         </CardShell>
       );
     }

@@ -72,24 +72,25 @@ const isSameTarget = (a: AskTarget, b: AskTarget) =>
   && a.evidenceId === b.evidenceId && a.start === b.start && a.end === b.end;
 
 export const setAskTargets = (aui: Aui, targets: AskTarget[]) => {
-  const runConfig = aui.composer().getState().runConfig;
-  aui.composer().setRunConfig({ ...runConfig, custom: { ...runConfig.custom, [RUN_CONFIG_KEY]: targets } });
+  const composer = aui.thread().composer();
+  const runConfig = composer.getState().runConfig;
+  composer.setRunConfig({ ...runConfig, custom: { ...runConfig.custom, [RUN_CONFIG_KEY]: targets } });
 };
 
 export function addAskTarget(aui: Aui, target: AskTarget): void {
-  const current = askTargetsOfRunConfig(aui.composer().getState().runConfig)
+  const current = askTargetsOfRunConfig(aui.thread().composer().getState().runConfig)
     .filter((existing) => !isSameTarget(existing, target));
   setAskTargets(aui, [...current, target].slice(-MAX_ASK_TARGETS));
 }
 
 export function removeAskTarget(aui: Aui, target: AskTarget) {
-  const remaining = askTargetsOfRunConfig(aui.composer().getState().runConfig)
+  const remaining = askTargetsOfRunConfig(aui.thread().composer().getState().runConfig)
     .filter((existing) => !isSameTarget(existing, target));
   setAskTargets(aui, remaining);
 }
 
 export function clearAskTargets(aui: Aui) {
-  if (askTargetsOfRunConfig(aui.composer().getState().runConfig).length > 0) {
+  if (askTargetsOfRunConfig(aui.thread().composer().getState().runConfig).length > 0) {
     setAskTargets(aui, []);
   }
 }

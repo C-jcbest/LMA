@@ -191,7 +191,7 @@ export const MapStationSheet: FC<{
                     aria-pressed={active}
                     onClick={() => onSelectClusterMember!(member.id)}
                     className={cn(
-                      'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       active
                         ? 'border-foreground/30 bg-foreground font-medium text-background'
                         : 'border-border/70 bg-muted/60 text-muted-foreground hover:text-foreground',

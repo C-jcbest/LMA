@@ -135,8 +135,10 @@ function overviewMapStation(station: StationListItem): MapStation | null {
 
 const GroupOverviewMap: FC<{ stations: readonly StationListItem[] }> = ({ stations }) => {
   const { openStation } = useNavigation();
-  const mapKey = JSON.stringify(stations.flatMap((station) => overviewMapStation(station) ?? []));
-  const mapStations = useMemo(() => JSON.parse(mapKey) as MapStation[], [mapKey]);
+  const mapStations = useMemo(
+    () => stations.flatMap((station) => overviewMapStation(station) ?? []),
+    [stations],
+  );
   if (mapStations.length === 0) {
     return <p className="rounded-lg bg-muted/40 px-4 py-3 text-xs text-muted-foreground">该分组暂无可用坐标，无法展示位置概览。</p>;
   }
@@ -174,7 +176,22 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
     }));
   }, [directory, latest]);
   const hasStations = (stations?.length ?? 0) > 0;
-  const groups = useMemo(() => [...new Set(stations.map((station) => station.group_name))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [stations]);
+  const stationsByGroup = useMemo(() => {
+    const map = new Map<string, { members: StationListItem[]; hasAttention: boolean }>();
+    for (const station of stations) {
+      let entry = map.get(station.group_name);
+      if (!entry) {
+        entry = { members: [], hasAttention: false };
+        map.set(station.group_name, entry);
+      }
+      entry.members.push(station);
+      if (station.screening === '建议调查') {
+        entry.hasAttention = true;
+      }
+    }
+    return map;
+  }, [stations]);
+  const groups = useMemo(() => [...stationsByGroup.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN')), [stationsByGroup]);
   const activeGroup = groups.length === 1 ? groups[0]! : group;
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -191,10 +208,13 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
         || a.station_name.localeCompare(b.station_name, 'zh-CN')
       ));
   }, [stations, filter, search, activeGroup]);
-  const groupStations = useMemo(() => stations.filter((station) => station.group_name === activeGroup), [stations, activeGroup]);
+  const groupStations = useMemo(
+    () => stationsByGroup.get(activeGroup)?.members ?? [],
+    [stationsByGroup, activeGroup],
+  );
   const scopedStations = useMemo(
-    () => stations.filter((station) => activeGroup === ALL_GROUPS || station.group_name === activeGroup),
-    [stations, activeGroup],
+    () => (activeGroup === ALL_GROUPS ? stations : groupStations),
+    [stations, activeGroup, groupStations],
   );
   const filterOptions = useMemo<SegmentedOption[]>(() => [
     { value: 'all', label: '全部', count: scopedStations.length },
@@ -274,8 +294,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
                     <span className="tabular-nums opacity-75">{stations.length}</span>
                   </button>
                   {groups.map((name) => {
-                    const members = stations.filter((station) => station.group_name === name);
-                    const hasAttention = members.some((station) => station.screening === '建议调查');
+                    const entry = stationsByGroup.get(name)!;
                     const isActive = activeGroup === name;
                     return (
                       <button
@@ -290,9 +309,9 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
                             : 'bg-card/50 text-muted-foreground hover:bg-muted hover:text-foreground',
                         )}
                       >
-                        {hasAttention && <span className="size-1.5 rounded-full bg-status-attention" aria-hidden />}
+                        {entry.hasAttention && <span className="size-1.5 rounded-full bg-status-attention" aria-hidden />}
                         <span>{name}</span>
-                        <span className="tabular-nums opacity-75">{members.length}</span>
+                        <span className="tabular-nums opacity-75">{entry.members.length}</span>
                       </button>
                     );
                   })}

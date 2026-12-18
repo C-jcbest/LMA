@@ -56,7 +56,7 @@ function InvestigationWelcome() {
         <div className="mb-5 flex size-11 items-center justify-center rounded-xl border bg-card">
           <Mountain aria-hidden className="size-5 text-foreground/80" />
         </div>
-        <h1 className="text-2xl font-medium tracking-tight sm:text-3xl">从一个问题开始</h1>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">从一个问题开始</h1>
         {stationCount > 0 && (
           <p className="mt-1.5 text-sm text-muted-foreground tabular-nums">已接入 {stationCount} 个测点</p>
         )}

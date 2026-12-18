@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useMediaQuery } from '@/hooks/use-media-query';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -34,8 +34,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const value = useMemo<ThemeContextValue>(
+    () => ({ preference, resolvedTheme, setPreference }),
+    [preference, resolvedTheme, setPreference],
+  );
+
   return (
-    <ThemeContext.Provider value={{ preference, resolvedTheme, setPreference }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

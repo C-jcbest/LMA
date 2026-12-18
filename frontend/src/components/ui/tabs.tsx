@@ -23,8 +23,12 @@ function Tabs({
   const [internal, setInternal] = React.useState(defaultValue)
   const activeValue = value !== undefined ? value : internal
   const indicatorId = React.useId()
+  const contextValue = React.useMemo(
+    () => ({ value: activeValue, indicatorId, variant: "default" as const }),
+    [activeValue, indicatorId],
+  )
   return (
-    <TabsValueContext.Provider value={{ value: activeValue, indicatorId, variant: "default" }}>
+    <TabsValueContext.Provider value={contextValue}>
       <TabsPrimitive.Root
         data-slot="tabs"
         data-orientation={orientation}
@@ -67,8 +71,13 @@ function TabsList({
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants>) {
   const ctx = React.useContext(TabsValueContext)
+  const resolvedVariant = variant ?? "default"
+  const listContextValue = React.useMemo(
+    () => ({ value: ctx.value, indicatorId: ctx.indicatorId, variant: resolvedVariant }),
+    [ctx.value, ctx.indicatorId, resolvedVariant],
+  )
   return (
-    <TabsValueContext.Provider value={{ ...ctx, variant: variant ?? "default" }}>
+    <TabsValueContext.Provider value={listContextValue}>
       <TabsPrimitive.List
         data-slot="tabs-list"
         data-variant={variant}

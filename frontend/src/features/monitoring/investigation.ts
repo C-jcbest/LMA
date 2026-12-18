@@ -185,7 +185,14 @@ const coordinatesOf = (
   return { latitude: location.latitude, longitude: location.longitude };
 };
 
+const stationsCache = new WeakMap<readonly { type: string }[], StationEvidence[]>();
+const stepsCache = new WeakMap<readonly PartState[], WeakMap<readonly StationEvidence[], InvestigationStep[]>>();
+
 export function collectStations(parts: readonly { type: string }[]): StationEvidence[] {
+  const cached = stationsCache.get(parts);
+  if (cached) {
+    return cached;
+  }
   const stations = new Map<string, StationEvidence>();
   const knownStations: StationArtifact[] = [];
 
@@ -237,7 +244,9 @@ export function collectStations(parts: readonly { type: string }[]): StationEvid
       station.coordinates = station.coordinates ?? coordinatesOf(known);
     }
   }
-  return [...stations.values()];
+  const result = [...stations.values()];
+  stationsCache.set(parts, result);
+  return result;
 }
 
 export type StepState = 'running' | 'complete' | 'failed' | 'cancelled';
@@ -388,6 +397,11 @@ export function buildSteps(
   parts: readonly PartState[],
   stations: readonly StationEvidence[],
 ): InvestigationStep[] {
+  let byStations = stepsCache.get(parts);
+  const cached = byStations?.get(stations);
+  if (cached) {
+    return cached;
+  }
   const stationIds = new Set(stations.map((station) => station.id));
   const steps: InvestigationStep[] = [];
   const successfulRequests = new Set<string>();
@@ -436,7 +450,13 @@ export function buildSteps(
       inlineEnvelope: envelope && !stationName && !isEmpty && INLINE_KINDS.has(envelope.kind) ? envelope : undefined,
     });
   }
-  return steps.reverse();
+  const ordered = steps.reverse();
+  if (!byStations) {
+    byStations = new WeakMap();
+    stepsCache.set(parts, byStations);
+  }
+  byStations.set(stations, ordered);
+  return ordered;
 }
 
 const latestArtifact = <K extends ToolArtifactKind>(

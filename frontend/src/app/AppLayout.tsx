@@ -481,6 +481,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
               <Suspense fallback={null}>
                 <StationPage stationUuid={id} active={id === visibleStation} onRunningChange={(running) => {
                   setRunningStations((current) => {
+                    if (running === current.has(id)) return current;
                     const next = new Set(current);
                     if (running) {
                       next.add(id);

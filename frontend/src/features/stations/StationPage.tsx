@@ -15,6 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input';
 import { ComparePicker } from './ComparePicker';
 import { askTargetsOfRunConfig, setAskTargets, type AskTarget } from '@/features/monitoring/ask-targets';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Segmented } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { FindingChips, triggersOf } from '@/features/inspection/findings';
@@ -22,13 +23,13 @@ import { useInspection } from '@/features/inspection/InspectionContext';
 import { useChartColors } from '@/features/monitoring/chartColors';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
 import { useSessions } from '@/features/records/Sessions';
-import { useSessionUndo } from '@/components/ui/motion-primitives';
+import { useSessionUndo } from '@/features/records/SessionUndo';
 import { WindowMetrics } from '@/features/monitoring/WindowMetrics';
 import { chartClock, chartDay, chartMillis } from '@/features/monitoring/chart-time';
 import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
 import { statusColorToken, StatusDot } from '@/features/monitoring/status';
 import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, compareStations, referenceOf, type DailyRainfall, type ComparisonMetric, type StationComparison } from '@/features/monitoring/timeline';
-import { formatSigned } from '@/features/monitoring/format';
+import { formatShanghaiDay, formatShanghaiMonthDay, formatSigned } from '@/features/monitoring/format';
 import { RainEvents } from '@/features/monitoring/RainEvents';
 import type { MapStation, ReferenceStation } from '@/features/monitoring/StationMap';
 import type { ChartRange, ChartSelection } from '@/features/monitoring/TimelineChart';
@@ -55,7 +56,7 @@ const WINDOW_OPTIONS: readonly { value: string; label: string }[] = [
 
 const DAY_MILLIS = 86400e3;
 const MAX_RANGE_DAYS = 366;
-const toDateInput = (value: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(value);
+const toDateInput = formatShanghaiDay;
 
 function customRangeDays(begin: string, end: string) {
   return (Date.parse(end) - Date.parse(begin)) / DAY_MILLIS + 1;
@@ -196,9 +197,7 @@ function StationRecords({ records, anchorId, onOpened }: { records: readonly Sta
   );
 }
 
-const formatRecordDate = (value: string) => {
-  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' }).format(new Date(value));
-};
+const formatRecordDate = (value: string) => formatShanghaiMonthDay(new Date(value));
 
 const DisplacementChart: FC<{
   stationName: string;
@@ -329,15 +328,35 @@ const RecordList: FC<{ records: readonly StationRecord[]; selected: { sessionId?
             </span>
           </button>
           {record.questions.length > 1 && (
-            <details className="ms-4 text-sm">
-              <summary className="cursor-pointer py-1 text-muted-foreground">{record.questions.length} 次提问</summary>
-              {record.questions.map(({ anchor_id, question }) => (
-                <button key={anchor_id} className="block w-full truncate rounded-lg p-2 text-left hover:bg-muted"
-                  onClick={() => void onOpen({ ...record, anchor_id }).catch(() => setHasError(true))}>
-                  {question}
-                </button>
-              ))}
-            </details>
+            <Collapsible className="ms-4 text-sm">
+              <CollapsibleTrigger className="group/qs inline-flex min-h-7 items-center gap-1 rounded-md py-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                <ChevronRightIcon className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/qs:rotate-90" aria-hidden />
+                <span>{record.questions.length} 次提问</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-0.5 pt-0.5">
+                {record.questions.map(({ anchor_id, question }) => (
+                  <button
+                    key={anchor_id}
+                    type="button"
+                    disabled={opening !== null}
+                    className="block w-full truncate rounded-lg p-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    onClick={async () => {
+                      setHasError(false);
+                      setOpening(`${record.session_id}:${anchor_id}`);
+                      try {
+                        await onOpen({ ...record, anchor_id });
+                      } catch {
+                        setHasError(true);
+                      } finally {
+                        setOpening(null);
+                      }
+                    }}
+                  >
+                    {question}
+                  </button>
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </li>
         );
@@ -720,14 +739,18 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               <ComparePicker station={self} options={candidates} selected={selected} statusByStation={statusByStation} onChange={setSelected} />
             )}
             {selected.length > 0 && (
-              <select aria-label="对比指标" value={metric} className="h-8 rounded-lg border bg-background px-2 text-sm"
-                onChange={(event) => setMetric(event.target.value as ComparisonMetric)}>
-                <option value="horizontal">水平净位移</option>
-                <option value="n">北向变化</option>
-                <option value="e">东向变化</option>
-                <option value="u">垂直变化</option>
-                <option value="fixed">累计水平偏移</option>
-              </select>
+              <Select value={metric} onValueChange={(value) => setMetric(value as ComparisonMetric)}>
+                <SelectTrigger size="sm" aria-label="对比指标" className="h-8 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="horizontal">水平净位移</SelectItem>
+                  <SelectItem value="n">北向变化</SelectItem>
+                  <SelectItem value="e">东向变化</SelectItem>
+                  <SelectItem value="u">垂直变化</SelectItem>
+                  <SelectItem value="fixed">累计水平偏移</SelectItem>
+                </SelectContent>
+              </Select>
             )}
             {isPeersLoading && <Spinner aria-label="加载对比测点" />}
             {selected.length > 0 && <Button size="sm" variant="ghost" onClick={() => setSelected([])}>退出对比</Button>}
@@ -944,7 +967,13 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               label="测点页内容"
               value={panel}
               options={[{ value: 'data', label: '数据' }, { value: 'chat', label: 'AI 调查' }]}
-              onValueChange={(value) => setPanel(value as Panel)}
+              onValueChange={(value) => {
+                const next = value as Panel;
+                setPanel(next);
+                if (next === 'chat' && chatMode === 'closed') {
+                  setChatMode('split');
+                }
+              }}
             />
           </div>}
           <div ref={layoutRef} className="flex min-h-0 flex-1">

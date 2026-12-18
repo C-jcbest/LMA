@@ -3,7 +3,7 @@ import { useAui, useAuiEvent, useAuiState } from '@assistant-ui/react';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { SessionIndexContext } from '@/app/providers/AssistantProvider';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
-import { useSessionUndo } from '@/components/ui/motion-primitives';
+import { useSessionUndo } from './SessionUndo';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import type { Session, StationRecord } from '@/services/api';
 

@@ -1,13 +1,13 @@
 import { ReviewFigures } from '../monitoring/ReviewFigures';
 import type { CSSProperties, FC } from 'react';
 import type { DataMessagePartProps } from '@assistant-ui/react';
-import { Maximize2 } from 'lucide-react';
+import { ChevronRightIcon, Maximize2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useNavigation } from '@/app/navigation';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { SPRING_SNAPPY } from '@/components/ui/motion-primitives';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Progress } from '@/components/ui/progress';
 import { formatMillimeters, SCREENING_ORDER, StatusDot } from '@/features/monitoring/status';
 import type { Screening } from '@/services/api';
@@ -273,16 +273,21 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
           {quality && <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">数据质量：{quality}</p>}
           {data.vision && <VisionVerdict vision={data.vision} station={data.station_name} />}
           {(data.navr || data.context_notes) && (
-            <details className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
-              <summary className="cursor-pointer font-medium">长期复核</summary>
-              {data.navr && data.navr.state !== 'insufficient' && !data.navr.intervals.length && (
-                <p>可评估时段内未检出长期活动区间。</p>
-              )}
-              {data.navr?.intervals.map((period) => <p key={period}>{period}</p>)}
-              {data.navr && <ReviewFigures review={data.navr} />}
-              {data.navr?.limitations.map((note) => <p key={note}>{note}</p>)}
-              {data.context_notes?.map((note) => <p key={note}>{note}</p>)}
-            </details>
+            <Collapsible className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
+              <CollapsibleTrigger className="group/navr inline-flex min-h-7 items-center gap-1 rounded-md font-medium text-foreground/90 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]/navr:rotate-90" aria-hidden />
+                <span>长期复核</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="mt-1 space-y-1">
+                {data.navr && data.navr.state !== 'insufficient' && !data.navr.intervals.length && (
+                  <p>可评估时段内未检出长期活动区间。</p>
+                )}
+                {data.navr?.intervals.map((period) => <p key={period}>{period}</p>)}
+                {data.navr && <ReviewFigures review={data.navr} />}
+                {data.navr?.limitations.map((note) => <p key={note}>{note}</p>)}
+                {data.context_notes?.map((note) => <p key={note}>{note}</p>)}
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </div>
       </div>

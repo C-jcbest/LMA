@@ -11,6 +11,7 @@ import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { FindingChips } from '@/features/inspection/findings';
 import { useInspection } from '@/features/inspection/InspectionContext';
+import { formatShanghaiMonthDay } from '@/features/monitoring/format';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
 import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
 import { cn } from 'cn';
@@ -90,7 +91,7 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             <FindingChips findings={station.findings} showAmount={false} limit={1} qualityLimit={1} />
             {station.rechecked_at && (
               <time dateTime={station.rechecked_at} className="text-xs text-muted-foreground">
-                {new Date(station.rechecked_at).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' })} 复查
+                {formatShanghaiMonthDay(new Date(station.rechecked_at))} 复查
               </time>
             )}
             {progress && (

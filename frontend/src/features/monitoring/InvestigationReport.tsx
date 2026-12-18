@@ -14,6 +14,7 @@ import {
   investigationStatusLabel,
   orderedConclusions,
 } from './investigation';
+import { downloadBlob } from './download-report';
 import { exportReport } from './report-content';
 import { useStationInspector } from './StationInspectorContext';
 import { StatusDot } from './status';
@@ -125,12 +126,7 @@ export const AnswerActions: FC = () => {
     const threads = aui.threads().getState();
     const threadTitle = threads.threadItems.find((item) => item.id === threads.mainThreadId)?.title;
     const filename = sanitizeFilename(threadTitle && threadTitle !== '新会话' ? threadTitle : '') || '调查回答';
-    const url = URL.createObjectURL(new Blob([buildReport().markdown], { type: 'text/markdown;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${filename}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([buildReport().markdown], { type: 'text/markdown;charset=utf-8' }), `${filename}.md`);
   };
 
   return (

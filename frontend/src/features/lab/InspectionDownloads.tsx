@@ -8,7 +8,7 @@ import { LmaClientContext } from '@/app/providers/LmaClientContext';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import type { InspectionReport } from '@/types/envelope';
-import { downloadReport } from '../monitoring/download-report';
+import { downloadBlob, downloadReport } from '../monitoring/download-report';
 
 type Row = InspectionReport['rows'][number];
 const FORMATS = [
@@ -180,11 +180,7 @@ export function InspectionDownloads({ id }: { id: string }) {
         setReport(batch);
         return;
       }
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([inspectionMarkdown(batch)], { type: 'text/markdown;charset=utf-8' }));
-      link.download = '监测巡检报告.md';
-      link.click();
-      URL.revokeObjectURL(link.href);
+      downloadBlob(new Blob([inspectionMarkdown(batch)], { type: 'text/markdown;charset=utf-8' }), '监测巡检报告.md');
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     }

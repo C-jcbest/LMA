@@ -1,11 +1,16 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AssistantRuntimeProvider, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
 import { MotionConfig } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LmaClientContext } from '@/app/providers/LmaClientContext';
+import { ThemeProvider } from '@/app/providers/ThemeProvider';
 import { NavigationProvider } from '@/app/navigation';
+import { Thread } from '@/components/assistant-ui/elements/thread.aui';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
-import { SessionUndoProvider, useSessionUndo } from '@/components/ui/motion-primitives';
+import { StationInspectorProvider } from '@/features/monitoring/StationInspectorContext';
+import { SessionUndoProvider, useSessionUndo } from '@/features/records/SessionUndo';
 import { InspectionProvider } from '@/features/inspection/InspectionContext';
 import { MapLayerControl } from '@/features/monitoring/MapLayerControl';
 import { StationsPage } from '@/features/stations/StationsPage';
@@ -152,5 +157,74 @@ describe('UI 体验与动效约束回归测试', () => {
 
     expect(await screen.findByText('K1-01')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: '唯一分组位置概览' })).not.toBeInTheDocument();
+  });
+
+  it('回答下方的推荐追问点击后填入对话主输入框，而非消息编辑框', async () => {
+    const messages: ThreadMessageLike[] = [
+      { id: 'u1', role: 'user', content: [{ type: 'text', text: 'SCWM-04 近期变化如何？' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        status: { type: 'complete', reason: 'stop' },
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'tc-1',
+            toolName: 'get_displacement',
+            args: { station_name_or_uuid: 'SCWM-04' },
+            argsText: '{}',
+            result: '{}',
+            artifact: {
+              version: 1,
+              kind: 'gnss_series',
+              status: 'success',
+              evidence_id: 'E111111',
+              data: {
+                station_uuid: 'st-04',
+                station_name: 'SCWM-04',
+                begin_time: '2026-10-01 00:00:00',
+                end_time: '2026-10-10 00:00:00',
+                timezone: 'Asia/Shanghai',
+                total_points: 2,
+                returned_points: 2,
+                downsampled: false,
+                points: [
+                  { time: '2026-10-01 00:00:00', n: 100.0, e: 200.0, u: 300.0 },
+                  { time: '2026-10-10 00:00:00', n: 100.008, e: 200.0, u: 300.0 },
+                ],
+                summary: { n: { count: 2, change: 0.008 }, e: { count: 2, change: 0 }, u: { count: 2, change: 0 }, gaps: [] },
+              },
+            },
+          },
+          { type: 'text', text: 'SCWM-04 北向净变化 +8.0 mm。[1](#evidence-E111111)' },
+        ],
+      },
+    ];
+    function FollowUpHarness() {
+      const runtime = useExternalStoreRuntime({
+        messages,
+        convertMessage: (m) => m,
+        onNew: async () => {},
+      });
+      return (
+        <ThemeProvider>
+          <TooltipProvider>
+            <AssistantRuntimeProvider runtime={runtime}>
+              <NavigationProvider>
+                <StationInspectorProvider>
+                  <Thread autoFocus={false} />
+                </StationInspectorProvider>
+              </NavigationProvider>
+            </AssistantRuntimeProvider>
+          </TooltipProvider>
+        </ThemeProvider>
+      );
+    }
+
+    render(<FollowUpHarness />);
+    const suggestion = await screen.findByRole('button', { name: '核查 SCWM-04 降雨与地形坡向' });
+    fireEvent.click(suggestion);
+    const input = screen.getByRole('textbox', { name: '输入监测问题' });
+    expect(input).toHaveValue('结合同期降雨和场地地形坡向，分析 SCWM-04 位移变化的可能成因。');
   });
 });

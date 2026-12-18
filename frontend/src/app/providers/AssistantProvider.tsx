@@ -234,9 +234,11 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
     },
   });
 
+  const recoveryValue = useMemo(() => ({ error, runtime }), [error, runtime]);
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <RecoveryContext.Provider value={{ error, runtime }}>
+      <RecoveryContext.Provider value={recoveryValue}>
         <LmaClientContext.Provider value={client}>
           <RequestedSessionContext.Provider value={threadId}>
             <StationDraftsContext.Provider value={inheritedDrafts ?? ownDrafts.current}>

@@ -1,5 +1,5 @@
 import { useDebouncedValue, useSessionPages } from '@/features/records/Sessions';
-import { useEffect, useMemo, useState, type FC } from 'react';
+import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import { useAui } from '@assistant-ui/react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -15,6 +15,7 @@ import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { useTheme } from '@/app/providers/ThemeProvider';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useInspection } from '@/features/inspection/InspectionContext';
+import { formatShanghaiDateTime } from '@/features/monitoring/format';
 import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
 import { SearchInput } from '@/components/search-input';
 import { Empty } from '@/components/ui/empty';
@@ -45,6 +46,7 @@ export const CommandPalette: FC<{
   const debouncedQuery = useDebouncedValue(trimmedQuery);
   const { records } = useSessionPages(debouncedQuery, 'all', open, trimmedQuery);
   const [activeIndex, setActiveIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const stationsQuery = useQuery({
     queryKey: ['stations'],
@@ -98,12 +100,14 @@ export const CommandPalette: FC<{
       };
     });
 
+    const syncedQuery = trimmedQuery === debouncedQuery;
     const sessionItems: CommandItem[] = records.filter((item) => item.name.trim() && item.name !== "新会话").map((item) => ({
       id: `session:${item.id}`,
       group: '最近调查',
       label: item.name,
-      meta: new Date(item.updated_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
-      keywords: query.trim().toLowerCase(),
+      meta: formatShanghaiDateTime(new Date(item.updated_at)),
+      // 仅在服务端结果对应当前查询词时视为全部命中，防抖过渡期只按标题匹配，避免旧搜索结果闪烁。
+      keywords: syncedQuery ? trimmedQuery.toLowerCase() : item.name.toLowerCase(),
       onSelect: run(() => {
         void aui.threads().switchToThread(item.id);
         showConversation();
@@ -125,7 +129,8 @@ export const CommandPalette: FC<{
     stationsQuery.data,
     resolvedTheme,
     records,
-    query,
+    trimmedQuery,
+    debouncedQuery,
   ]);
 
   const filtered = useMemo(() => {
@@ -140,6 +145,12 @@ export const CommandPalette: FC<{
   }, [items, query]);
 
   const clampedIndex = Math.min(activeIndex, Math.max(0, filtered.length - 1));
+
+  useEffect(() => {
+    if (!open) return;
+    const target = listRef.current?.querySelector<HTMLElement>(`[data-command-index="${clampedIndex}"]`);
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [open, clampedIndex]);
 
   const grouped = useMemo(() => {
     const groups: { name: CommandItem['group']; entries: { item: CommandItem; flatIndex: number }[] }[] = [];
@@ -196,11 +207,11 @@ export const CommandPalette: FC<{
             }}
             placeholder="搜索测点、调查记录或操作…"
             aria-label="快速搜索"
-            className="h-12 flex-1 border-0 shadow-none dark:bg-transparent"
+            className="h-12 flex-1 border-0 shadow-none dark:bg-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0"
           />
           <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground sm:inline-block">Esc</kbd>
         </div>
-        <div className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <Empty>没有匹配的结果。</Empty>
           ) : (
@@ -212,6 +223,7 @@ export const CommandPalette: FC<{
                     variant="ghost"
                     key={item.id}
                     type="button"
+                    data-command-index={flatIndex}
                     onMouseEnter={() => setActiveIndex(flatIndex)}
                     onClick={item.onSelect}
                     className={cn(

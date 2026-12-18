@@ -102,7 +102,7 @@ function PeriodTable({ data, caption }: { data: NonNullable<ReturnType<typeof ob
         <span className="text-xs text-muted-foreground">{data.units.join(' · ')}</span>
       </div>
       <div className="max-h-96 overflow-auto">
-        <Table className="text-xs @[26rem]:text-sm [&_th]:px-1 [&_td]:px-1">
+        <Table className="text-xs [&_th]:px-1.5 [&_td]:px-1.5">
           <TableHeader className="sticky top-0 bg-background">
             <TableRow>
               <TableHead scope="col">{singleYear ? first + ' 年' : '时段'}</TableHead>
@@ -186,7 +186,7 @@ const ResultTable: FC<{ columns: string[]; rows: unknown[][]; total?: number; ca
     <div className="space-y-1.5">
       {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
       <div className="max-h-96 overflow-auto rounded-md border">
-        <Table containerClassName="overflow-visible" className="text-xs sm:text-sm [&_td]:px-1.5 [&_th]:px-1.5 sm:[&_td]:px-2.5 sm:[&_th]:px-2.5 [&_td:not(:first-child)]:text-right [&_th:not(:first-child)]:text-right">
+        <Table containerClassName="overflow-visible" className="text-xs [&_td]:px-1.5 [&_th]:px-1.5 sm:[&_td]:px-2.5 sm:[&_th]:px-2.5 [&_td:not(:first-child)]:text-right [&_th:not(:first-child)]:text-right">
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>{columns.map((column, index) => <TableHead key={index} scope="col">{formatLabel(column)}</TableHead>)}</TableRow>
           </TableHeader>
@@ -231,7 +231,7 @@ const Metrics: FC<{ entries: [string, Scalar][] }> = ({ entries }) => (
     {entries.map(([key, value]) => (
       <div key={key} className="min-w-0">
         <dt className="text-xs text-muted-foreground wrap-break-word">{formatLabel(key)}</dt>
-        <dd className="text-base font-medium tabular-nums wrap-break-word">{formatCell(value)}</dd>
+        <dd className="text-sm font-medium tabular-nums wrap-break-word">{formatCell(value)}</dd>
       </div>
     ))}
   </dl>
@@ -264,7 +264,7 @@ const ResultValue: FC<{ value: unknown; caption?: string }> = ({ value, caption 
   return (
     <div>
       {caption && <p className="text-xs text-muted-foreground">{formatLabel(caption)}</p>}
-      <p className="text-base font-medium tabular-nums">{formatCell(value)}</p>
+      <p className="text-sm font-medium tabular-nums">{formatCell(value)}</p>
     </div>
   );
 };

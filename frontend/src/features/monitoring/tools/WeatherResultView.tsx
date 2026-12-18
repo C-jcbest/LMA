@@ -186,7 +186,7 @@ export const WeatherResultView: React.FC<{ data: WeatherArtifactData; onAsk?: (d
           {visibleRainCells.map((cell) => (
             <div key={cell.label} className="min-w-0" title={cell.detail}>
               <dt className="text-xs text-muted-foreground">{cell.label}</dt>
-              <dd className="text-base font-medium tabular-nums wrap-break-word">{cell.value}</dd>
+              <dd className="text-sm font-medium tabular-nums wrap-break-word">{cell.value}</dd>
             </div>
           ))}
         </dl>

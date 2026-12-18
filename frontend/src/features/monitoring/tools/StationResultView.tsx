@@ -11,10 +11,10 @@ const STATUS_DOT_STYLES: Record<string, string> = {
   故障: 'bg-status-critical',
 };
 
-export const StationStatus: React.FC<{ status: unknown }> = ({ status }) => {
+export const StationStatus: React.FC<{ status: unknown; className?: string }> = ({ status, className }) => {
   const isKnown = typeof status === 'string' && Object.hasOwn(STATUS_DOT_STYLES, status);
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
+    <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground', className)}>
       <span className={cn('size-1.5 rounded-full', isKnown ? STATUS_DOT_STYLES[status] : 'bg-status-unknown')} aria-hidden />
       {isKnown ? status : '未知'}
     </span>
@@ -28,7 +28,7 @@ export const StationResultView: React.FC<{ data: StationListArtifactData }> = ({
       return <EmptyResultView>暂无符合条件的监测点</EmptyResultView>;
     }
     return (
-      <Table containerClassName="rounded-lg border">
+      <Table containerClassName="rounded-lg border" className="text-xs">
           <TableHeader>
             <TableRow>
               <TableHead>分组</TableHead>
@@ -50,7 +50,7 @@ export const StationResultView: React.FC<{ data: StationListArtifactData }> = ({
   }
 
   return (
-    <Table containerClassName="rounded-lg border">
+    <Table containerClassName="rounded-lg border" className="text-xs">
         <TableHeader>
           <TableRow>
             <TableHead>测点</TableHead>
@@ -63,7 +63,7 @@ export const StationResultView: React.FC<{ data: StationListArtifactData }> = ({
           {data.stations.map((station, index) => (
             <TableRow key={station.station_uuid || index}>
               <TableCell className="whitespace-nowrap font-medium">{station.station_name}</TableCell>
-              <TableCell><StationStatus status={station.station_status} /></TableCell>
+              <TableCell><StationStatus status={station.station_status} className="text-xs" /></TableCell>
               <TableCell className="text-muted-foreground">{station.location || station.group_name || '—'}</TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground">
                 {typeof station.station_type === 'string' && station.station_type.trim() ? station.station_type : '未知'}

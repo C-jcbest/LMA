@@ -17,18 +17,7 @@ import {
 } from '../basemap';
 import { createMapMarker, directionText, placeMapMarkerLabels } from '../map-markers';
 import { validCoordinates, type Coordinates } from '../coordinates';
-
-const formatGeology = (geology: SiteEnvironmentArtifactData['geology']) => {
-  if (!geology) return '暂无地质数据';
-  const parts: string[] = [];
-  for (const part of [geology.name, geology.lithology, geology.age]) {
-    const trimmed = part?.trim();
-    if (!trimmed) continue;
-    if (parts.some((existing) => existing === trimmed || existing.includes(trimmed))) continue;
-    parts.push(trimmed);
-  }
-  return parts.join(' · ') || '暂无地层名称';
-};
+import { formatGeology } from '../format';
 
 export function SiteEnvironmentCard({ environment }: { environment: SiteEnvironmentArtifactData }) {
   const containerRef = useRef<HTMLDivElement>(null);

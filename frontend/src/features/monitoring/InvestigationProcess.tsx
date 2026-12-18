@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState, type FC } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type FC } from 'react';
 import { ModelRetryContext } from '@/app/providers/AssistantProvider';
 import { useAuiState, type AssistantState } from '@assistant-ui/react';
 import { AlertCircleIcon, CheckIcon, ChevronRightIcon, MinusIcon } from 'lucide-react';
@@ -28,6 +28,7 @@ import {
 import { ConclusionStatusStrip } from './InvestigationReport';
 import { useStationInspector } from './StationInspectorContext';
 import { displacementOf, seriesDuration, seriesLabel } from './timeline';
+import { sparklinePath } from './TrendLine';
 
 const MAX_VISIBLE_STATIONS = 6;
 const SPARKLINE_WIDTH = 40;
@@ -37,26 +38,20 @@ const isMessageRunning = (state: AssistantState) => state.message.status?.type =
 
 const LEAVE_HINT_AFTER_SECONDS = 30;
 
-const runStartTimes = new Map<string, number>();
-
-const RunElapsed: FC<{ messageId: string }> = ({ messageId }) => {
+const RunElapsed: FC = () => {
+  const startedAtRef = useRef(Date.now());
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  let startedAt = runStartTimes.get(messageId);
-  if (startedAt === undefined) {
-    startedAt = Date.now();
-    runStartTimes.set(messageId, startedAt);
-  }
-  const seconds = Math.floor((now - startedAt) / 1000);
+  const seconds = Math.floor((now - startedAtRef.current) / 1000);
   if (seconds < 1) {
     return null;
   }
   return (
-    <span className="text-xs text-muted-foreground tabular-nums">
+    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
       {seconds} 秒
       {seconds >= LEAVE_HINT_AFTER_SECONDS && (
         <span className="animate-in fade-in duration-300"> · 可先离开，调查会继续</span>
@@ -75,24 +70,12 @@ export const StationSparkline: FC<{ station: StationEvidence }> = ({ station }) 
 };
 
 export const Sparkline: FC<{ values: readonly (number | null)[] }> = ({ values }) => {
-  const validValues = values.filter((value): value is number => value !== null);
-  if (validValues.length < 2) return null;
-
-  const max = Math.max(...validValues);
-  const min = Math.min(...validValues);
-  const span = max - min || 1;
-  let startsSegment = true;
-  const coordinates = values.map((value, index) => {
-    if (value === null) {
-      startsSegment = true;
-      return '';
-    }
-    const x = (index / (values.length - 1)) * SPARKLINE_WIDTH;
-    const y = SPARKLINE_HEIGHT - 1 - ((value - min) / span) * (SPARKLINE_HEIGHT - 2);
-    const command = startsSegment ? 'M' : 'L';
-    startsSegment = false;
-    return `${command}${x.toFixed(1)},${y.toFixed(1)}`;
+  const built = sparklinePath(values, {
+    width: SPARKLINE_WIDTH,
+    height: SPARKLINE_HEIGHT,
+    padding: 1,
   });
+  if (!built) return null;
 
   return (
     <svg
@@ -102,7 +85,7 @@ export const Sparkline: FC<{ values: readonly (number | null)[] }> = ({ values }
       className="shrink-0 text-muted-foreground"
       aria-hidden
     >
-      <path d={coordinates.join(' ')} fill="none" stroke="currentColor" strokeWidth="1.25" />
+      <path d={built.path} fill="none" stroke="currentColor" strokeWidth="1.25" />
     </svg>
   );
 };
@@ -149,17 +132,16 @@ const StepText: FC<{ step: InvestigationStep }> = ({ step }) => (
   </>
 );
 
-const STEP_ROW_CLASS = 'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm';
+const STEP_ROW_CLASS = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs leading-5';
 const STEP_ACTION_CLASS = cn(STEP_ROW_CLASS, 'h-auto justify-start whitespace-normal font-normal active:scale-100');
 
-const StepRow: FC<{ step: InvestigationStep; onOpenStation: (id: string) => void }> = ({
+const StepRow: FC<{ step: InvestigationStep; onOpenStep: (step: InvestigationStep) => void }> = ({
   step,
-  onOpenStation,
+  onOpenStep,
 }) => {
-  const stationId = step.stationId;
-  if (stationId) {
+  if (step.stationId) {
     return (
-      <Button type="button" variant="ghost" className={STEP_ACTION_CLASS} onClick={() => onOpenStation(stationId)}>
+      <Button type="button" variant="ghost" className={STEP_ACTION_CLASS} onClick={() => onOpenStep(step)}>
         <StepText step={step} />
         <ChevronRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
       </Button>
@@ -239,17 +221,8 @@ export const InvestigationProcess: FC = () => {
   const parts = useAuiState((state) => state.message.parts);
   const isRunning = useAuiState(isMessageRunning);
   const reconnecting = useContext(ModelRetryContext);
-  const { selection, openStation, closeInspector } = useStationInspector();
+  const { selection, openStation, openEvidence, closeInspector } = useStationInspector();
   const [isExpanded, setIsExpanded] = useState(false);
-
-  useEffect(() => {
-    if (!isRunning) {
-      return;
-    }
-    return () => {
-      runStartTimes.delete(messageId);
-    };
-  }, [isRunning, messageId]);
 
   const stations = useMemo(() => collectStations(parts), [parts]);
   const conclusions = useMemo(() => findConclusions(parts), [parts]);
@@ -291,14 +264,18 @@ export const InvestigationProcess: FC = () => {
             <span className={cn('min-w-0 wrap-anywhere', isRunning && 'text-shimmer')} role={isRunning ? 'status' : undefined}>
               {isRunning && reconnecting ? '正在重新连接…' : headlineOf(steps, stations.length, isRunning)}
             </span>
-            {isRunning && <RunElapsed messageId={messageId} />}
+            {isRunning && <RunElapsed key={messageId} />}
           </span>
           <ChevronRightIcon className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/process:rotate-90" aria-hidden />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="@container flex flex-col border-s border-border ps-1.5 ms-2.5">
             {steps.map((step) => (
-              <StepRow key={step.toolCallId} step={step} onOpenStation={toggleStation} />
+              <StepRow
+                key={step.toolCallId}
+                step={step}
+                onOpenStep={(item) => openEvidence({ messageId, stationId: item.stationId, toolCallId: item.toolCallId })}
+              />
             ))}
             {narrationNotes.length > 0 && (
               <div className="mt-1.5 space-y-1 border-t pt-2 ps-6 pe-2 text-xs leading-relaxed text-muted-foreground">
@@ -375,7 +352,7 @@ export const InvestigationIndicator: FC = () => {
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
       <StepIcon state="running" />
       <span role="status" className="text-shimmer">{reconnecting ? '正在重新连接…' : '正在分析问题…'}</span>
-      <RunElapsed messageId={messageId} />
+      <RunElapsed key={messageId} />
     </span>
   );
 };

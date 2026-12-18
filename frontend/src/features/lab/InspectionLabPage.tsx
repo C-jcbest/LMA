@@ -31,9 +31,10 @@ const STATUS_LABEL: Record<LabInspection['status'], string> = {
   interrupted: '已中断',
 };
 
-const formatTime = (value: string) => new Intl.DateTimeFormat('zh-CN', {
+const LAB_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-}).format(new Date(value));
+});
+const formatTime = (value: string) => LAB_TIME_FORMATTER.format(new Date(value));
 
 const LabAssistantMessage: FC = () => (
   <MessagePrimitive.Root className="flex flex-col">
@@ -161,7 +162,13 @@ const ScopedInspectionBody: FC<{ onFullStart?: () => void }> = ({ onFullStart })
     queryFn: ({ signal }) => client.listLabInspections(signal),
   });
 
+  const hasMountedRef = useRef(false);
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      wasRunningRef.current = isRunning;
+      return;
+    }
     void queryClient.invalidateQueries({ queryKey: ['lab-inspections'] });
     if (wasRunningRef.current && !isRunning) {
       reloadInspection();

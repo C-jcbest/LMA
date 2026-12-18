@@ -14,7 +14,7 @@ export function TodayPage({ initialScopedOpen = false }: { initialScopedOpen?: b
 
   return (
     <section aria-label="今日页面" className="@container h-full overflow-y-auto [scrollbar-gutter:stable]">
-      <div className="mx-auto w-full max-w-224 px-5 py-6 sm:px-8 sm:py-12">
+      <div className="page-column">
         <TodayAttention onOpenScopedInspection={() => setScopedOpen(true)} />
       </div>
       <ScopedInspectionSheet open={scopedOpen} onOpenChange={(open) => {
