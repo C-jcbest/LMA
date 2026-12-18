@@ -27,6 +27,7 @@ import {
   groupPartByType,
   MessagePrimitive,
   ThreadPrimitive,
+  useAui,
   useAuiState,
 } from "@assistant-ui/react";
 import { answerToMarkdown } from "@/features/monitoring/investigation";
@@ -89,33 +90,30 @@ const ThreadHistorySkeleton: FC = () => (
   </div>
 );
 
-export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, placeholder = DEFAULT_PLACEHOLDER, resultAnchor: anchorOverride }) => {
-  const navigation = useNavigation();
-  const resultAnchor = anchorOverride ?? navigation.resultAnchor;
+const ResultAnchorScroller: FC<{ anchor: string; rootRef: React.RefObject<HTMLDivElement | null> }> = ({ anchor, rootRef }) => {
   const messages = useAuiState((state) => state.thread.messages);
-  const rootRef = useRef<HTMLDivElement>(null);
   const positionedAnchor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!resultAnchor) {
-      positionedAnchor.current = undefined;
-    }
-    if (!resultAnchor || overview || positionedAnchor.current === resultAnchor) {
-      return;
-    }
-    const message = messages.find((item) => item.id === resultAnchor || item.content.some((part) => part.type === 'tool-call' && part.toolCallId === resultAnchor));
-    if (!message) {
-      return;
-    }
+    if (positionedAnchor.current === anchor) return;
+    const message = messages.find((item) => item.id === anchor || item.content.some((part) => part.type === 'tool-call' && part.toolCallId === anchor));
+    if (!message) return;
     const frame = requestAnimationFrame(() => {
       const element = rootRef.current?.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`);
       if (element) {
         const target = element.querySelector('[data-slot="investigation-report"]') ?? element;
         target.scrollIntoView({ block: 'start' });
-        positionedAnchor.current = resultAnchor;
+        positionedAnchor.current = anchor;
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [resultAnchor, messages, overview]);
+  }, [anchor, messages, rootRef]);
+  return null;
+};
+
+export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, placeholder = DEFAULT_PLACEHOLDER, resultAnchor: anchorOverride }) => {
+  const navigation = useNavigation();
+  const resultAnchor = anchorOverride ?? navigation.resultAnchor;
+  const rootRef = useRef<HTMLDivElement>(null);
   return (
     <ThreadPrimitive.Root
       ref={rootRef}
@@ -128,6 +126,7 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
         ["--composer-radius" as string]: "var(--radius-xl)",
       }}
     >
+      {resultAnchor && !overview && <ResultAnchorScroller anchor={resultAnchor} rootRef={rootRef} />}
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         scrollToBottomOnInitialize={!resultAnchor}
@@ -342,8 +341,8 @@ const MessageError: FC = () => {
 };
 
 const AssistantMessage: FC = () => {
+  const aui = useAui();
   const messageId = useAuiState((state) => state.message.id);
-  const parts = useAuiState((state) => state.message.parts);
   const [previousMarkdown, setPreviousMarkdown] = useState<string | null>(null);
   const [showPrevious, setShowPrevious] = useState(false);
 
@@ -410,7 +409,7 @@ const AssistantMessage: FC = () => {
       >
         <AssistantActionBar
           onBeforeReload={() => {
-            const snapshot = answerToMarkdown(parts).trim();
+            const snapshot = answerToMarkdown(aui.message().getState().parts).trim();
             if (snapshot) {
               setPreviousMarkdown(snapshot);
               setShowPrevious(false);

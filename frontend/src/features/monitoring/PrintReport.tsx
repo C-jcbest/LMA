@@ -11,6 +11,7 @@ import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
 import { mapContentOf } from './EvidenceCards';
 import {
+  investigationStatusLabel,
   type InvestigationStep,
   type StationEvidence,
 } from './investigation';
@@ -242,7 +243,7 @@ const PrintReportContent: FC<PrintProps> = ({ onDone, report }) => {
             {conclusions.map((item) => (
               <li key={item.station_uuid}>
                 <span className="print-dot" style={{ background: STATUS_COLORS[item.status] ?? UNKNOWN_COLOR }} />
-                <b>{item.station_name}</b>　{item.status}
+                <b>{item.station_name}</b>　{investigationStatusLabel(item.status)}
                 {item.begin_time && item.end_time && <span className="print-muted">　{item.begin_time.slice(0, 16)} 至 {item.end_time.slice(0, 16)}</span>}
                 {!body && <p>{item.reason}</p>}
               </li>

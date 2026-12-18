@@ -90,7 +90,7 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             <FindingChips findings={station.findings} showAmount={false} limit={1} qualityLimit={1} />
             {station.rechecked_at && (
               <time dateTime={station.rechecked_at} className="text-xs text-muted-foreground">
-                {new Date(station.rechecked_at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} 复查
+                {new Date(station.rechecked_at).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' })} 复查
               </time>
             )}
             {progress && (

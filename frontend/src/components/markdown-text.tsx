@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, type FC } from "react";
+import { memo, useMemo, type FC } from "react";
 import {
   StreamdownTextPrimitive,
   type CodeHeaderProps,
@@ -233,14 +233,15 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   plugins,
   ...props
 }) => {
+  const mergedComponents = useMemo(
+    () => (components ? { ...defaultComponents, ...components } : defaultComponents),
+    [components],
+  );
   return (
     <StreamdownTextPrimitive
       className={cn("aui-md min-w-0 space-y-0", className)}
       plugins={plugins}
-      components={{
-        ...defaultComponents,
-        ...components,
-      }}
+      components={mergedComponents}
       defer
       animated={STREAMING_REVEAL}
       {...props}

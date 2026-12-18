@@ -101,13 +101,26 @@ function showSystemNotice(title: string | undefined) {
 export const useIsSessionUnread = (sessionId: string | undefined) =>
   useSyncExternalStore(subscribe, () => (sessionId ? unread.has(sessionId) : false));
 
+// 同一个会话可能同时出现在侧栏与记录页中；按会话级运行态去重，避免双倍标题计数和重复系统通知。
+const activeRunningSessions = new Set<string>();
+
+function clearUnread(sessionId: string) {
+  if (!unread.has(sessionId)) return;
+  const next = new Set(unread);
+  next.delete(sessionId);
+  writeUnread(next);
+}
+
 export function useRunCompletionNotice(sessionId: string | undefined, isRunning: boolean, isOpen: boolean, title?: string) {
   const wasRunning = useRef(isRunning);
 
   useEffect(() => {
+    if (sessionId && isRunning) {
+      activeRunningSessions.add(sessionId);
+    }
     const finished = wasRunning.current && !isRunning;
     wasRunning.current = isRunning;
-    if (!finished || !sessionId) {
+    if (!finished || !sessionId || !activeRunningSessions.delete(sessionId)) {
       return;
     }
     if (document.hidden) {
@@ -120,10 +133,14 @@ export function useRunCompletionNotice(sessionId: string | undefined, isRunning:
   }, [isRunning, isOpen, sessionId, title]);
 
   useEffect(() => {
-    if (isOpen && sessionId && unread.has(sessionId) && !document.hidden) {
-      const next = new Set(unread);
-      next.delete(sessionId);
-      writeUnread(next);
-    }
+    if (!isOpen || !sessionId) return;
+    const clearIfVisible = () => {
+      if (!document.hidden) {
+        clearUnread(sessionId);
+      }
+    };
+    clearIfVisible();
+    document.addEventListener('visibilitychange', clearIfVisible);
+    return () => document.removeEventListener('visibilitychange', clearIfVisible);
   }, [isOpen, sessionId]);
 }

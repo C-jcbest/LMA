@@ -124,11 +124,31 @@ const isArtifactData = (kind: ToolArtifactKind, value: unknown) => {
   }
 };
 
+const decodedArtifactCache = new WeakMap<object, Map<ToolArtifactKind, ToolArtifactEnvelope | undefined>>();
+
 export function decodeToolArtifact(
   expectedKind: ToolArtifactKind,
   rawArtifact: unknown,
 ): ToolArtifactEnvelope | undefined {
   if (!isRecord(rawArtifact) || rawArtifact.version !== 1) return undefined;
+
+  let byKind = decodedArtifactCache.get(rawArtifact);
+  if (byKind?.has(expectedKind)) {
+    return byKind.get(expectedKind);
+  }
+  const decoded = decodeToolArtifactUncached(expectedKind, rawArtifact);
+  if (!byKind) {
+    byKind = new Map();
+    decodedArtifactCache.set(rawArtifact, byKind);
+  }
+  byKind.set(expectedKind, decoded);
+  return decoded;
+}
+
+function decodeToolArtifactUncached(
+  expectedKind: ToolArtifactKind,
+  rawArtifact: Record<string, unknown>,
+): ToolArtifactEnvelope | undefined {
 
   const kind = rawArtifact.kind;
   if (

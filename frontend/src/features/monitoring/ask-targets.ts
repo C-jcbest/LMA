@@ -34,9 +34,11 @@ const MESSAGE_METADATA_KEY = 'ask_targets';
 const MAX_ASK_TARGETS = 4;
 const DAY_MILLIS = 86400e3;
 
+const EMPTY_TARGETS: AskTarget[] = [];
+
 export const askTargetsOfRunConfig = (runConfig: unknown): AskTarget[] => {
   const targets = (runConfig as ComposerState['runConfig'] | undefined)?.custom?.[RUN_CONFIG_KEY];
-  return Array.isArray(targets) ? (targets as AskTarget[]) : [];
+  return Array.isArray(targets) ? (targets as AskTarget[]) : EMPTY_TARGETS;
 };
 
 export const askTargetsOfMessage = (custom: Record<string, unknown> | undefined): AskTarget[] => {

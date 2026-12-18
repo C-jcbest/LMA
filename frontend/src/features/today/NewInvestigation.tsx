@@ -34,7 +34,7 @@ function InvestigationWelcome() {
   const client = useLmaClient();
   const aui = useAui();
   const { composerInputRef } = useStationInspector();
-  const draft = useAuiState((state) => state.composer.text);
+  const hasDraft = useAuiState((state) => state.composer.text.trim().length > 0);
   const stationsQuery = useQuery({
     queryKey: ['stations'],
     queryFn: ({ signal }) => client.listStations?.(signal) ?? Promise.resolve([]),
@@ -61,7 +61,7 @@ function InvestigationWelcome() {
         )}
       </div>
       <AnimatePresence initial={false}>
-        {!draft.trim() && loading && (
+        {!hasDraft && loading && (
           <motion.div
             key="skeleton"
             aria-hidden
@@ -75,7 +75,7 @@ function InvestigationWelcome() {
             ))}
           </motion.div>
         )}
-        {!draft.trim() && !loading && questions.length > 0 && (
+        {!hasDraft && !loading && questions.length > 0 && (
           <motion.div
             key="questions"
             initial={{ opacity: 0 }}

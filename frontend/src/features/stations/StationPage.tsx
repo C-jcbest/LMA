@@ -402,8 +402,8 @@ function StationWindowContext({ data, comparison, enabled }: {
 function StationAsk({ comparing }: { comparing: boolean }) {
   const aui = useAui();
   const { composerInputRef } = useStationInspector();
-  const draft = useAuiState((s) => s.composer.text);
-  if (draft.trim()) return null;
+  const hasDraft = useAuiState((s) => s.composer.text.trim().length > 0);
+  if (hasDraft) return null;
   const question = comparing ? '这些测点在所选时段的变化是否同步？' : '这段时间的位移有什么变化？';
   return (
     <div className="aui-thread-welcome-root py-5">
@@ -552,9 +552,10 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     })),
   });
   const isPeersLoading = peerQueries.some((query) => query.isPending || query.isPlaceholderData);
-  const unavailable = selected.filter((_, index) => {
+  const failedPeers = selected.filter((_, index) => peerQueries[index]!.isError);
+  const emptyPeers = selected.filter((_, index) => {
     const result = peerQueries[index]!;
-    return result.isError || (!result.isPending && !result.data?.series);
+    return !result.isPending && !result.isError && !result.data?.series;
   });
   const peerDataKey = peerQueries.map((query, index) => selected[index] + ':' + query.dataUpdatedAt + query.status).join();
   const loadedPeerSeries = useMemo(
@@ -579,7 +580,15 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const inspection = latest?.stations.find((station) => station.station_uuid === stationUuid);
   const dateOf = (time: string) => chartClock(chartMillis(time)).slice(0, 10);
   const series = timeline?.series;
-  const lastObservation = series?.points.filter((point) => point.n !== null || point.e !== null || point.u !== null).at(-1)?.time;
+  const lastObservation = useMemo(() => {
+    const points = series?.points;
+    if (!points) return undefined;
+    for (let i = points.length - 1; i >= 0; i -= 1) {
+      const point = points[i]!;
+      if (point.n !== null || point.e !== null || point.u !== null) return point.time;
+    }
+    return undefined;
+  }, [series]);
   const inspectedObservation = inspection?.metrics.last_observed_at;
   const inspectedDate = inspectedObservation ? dateOf(inspectedObservation) : null;
   const viewedCurrentWindow = 'days' in timeWindow;
@@ -791,14 +800,19 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
                   {lastObservation && <span>最后观测 {formatChartTime(chartMillis(lastObservation))}</span>}
                 </div>
               )}
-              {unavailable.length > 0 && (
+              {failedPeers.length > 0 && (
                 <p role="alert" className="text-sm text-destructive">
-                  {unavailable.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 未能载入，{loadedPeerSeries.length > 0 ? '当前对比其余已载入测点。' : '当前仅显示本站。'}
+                  {failedPeers.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 未能载入，{loadedPeerSeries.length > 0 ? '当前对比其余已载入测点。' : '当前仅显示本站。'}
                   <Button size="sm" variant="link" onClick={() => {
                     for (const query of peerQueries) {
                       if (query.isError) void query.refetch();
                     }
                   }}>重试</Button>
+                </p>
+              )}
+              {emptyPeers.length > 0 && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {emptyPeers.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 在当前时段暂无可对比位移序列。
                 </p>
               )}
               {comparison && !comparison.lines.length && (

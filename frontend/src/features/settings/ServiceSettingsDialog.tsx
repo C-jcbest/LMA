@@ -25,7 +25,7 @@ interface ServiceSettingsDialogProps {
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
 
 function getPublicErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.name === 'AbortError') {
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
     return '连接超时，请检查服务是否已启动。';
   }
   return '连接失败，请检查服务地址与数据库配置。';

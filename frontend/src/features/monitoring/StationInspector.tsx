@@ -709,13 +709,15 @@ export const StationInspector: FC = () => {
   }, [hasLostSelection, closeInspector]);
 
   const isInspectorOpen = hasContent && !isClosing;
+  const onEscapeResizeRef = useRef(resize.onEscapeKeyDown);
+  onEscapeResizeRef.current = resize.onEscapeKeyDown;
   useEffect(() => {
     if (!isInspectorOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        resize.onEscapeKeyDown(event);
+        onEscapeResizeRef.current(event);
         if (!event.defaultPrevented) {
           closeInspector();
         }
@@ -723,7 +725,7 @@ export const StationInspector: FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isInspectorOpen, closeInspector, resize]);
+  }, [isInspectorOpen, closeInspector]);
 
   useEffect(() => {
     if (hasContent && !isSplit && !isClosing) {

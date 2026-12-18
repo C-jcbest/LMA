@@ -195,7 +195,9 @@ export default function TimelineChart({
         const converted = chart.convertFromPixel({ xAxisIndex: grid }, offsetX);
         const time = typeof snapped === 'number' && Number.isFinite(snapped) ? snapped : converted;
         if (typeof time === 'number' && Number.isFinite(time)) {
-          setHover({ time, kind: grid === 1 ? 'rainfall' : 'displacement' });
+          const nextKind: AskKind = grid === 1 ? 'rainfall' : 'displacement';
+          const nextDay = formatDay(time);
+          setHover((prev) => (prev && prev.kind === nextKind && formatDay(prev.time) === nextDay ? prev : { time, kind: nextKind }));
         }
       };
       chart.getZr().on('mousemove', updateHover);

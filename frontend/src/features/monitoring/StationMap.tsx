@@ -73,7 +73,9 @@ interface SelectionState {
   clusterKeys: string[];
 }
 
-export default function StationMap({ stations, references = [], onSelect, selectLabel = '查看测点依据 →', framed = true }: {
+const EMPTY_REFERENCES: readonly ReferenceStation[] = [];
+
+export default function StationMap({ stations, references = EMPTY_REFERENCES, onSelect, selectLabel = '查看测点依据 →', framed = true }: {
   stations: readonly MapStation[];
   references?: readonly ReferenceStation[];
   onSelect: (id: string) => void;

@@ -55,23 +55,29 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     refresh,
     remove(id, title, detail) {
       scheduleDelete(id, title, async () => {
+        // 服务端删除成功即确立事实，后续缓存/运行环境同步异常不回滚为“删除失败”。
         await client.deleteSession(id);
-        await cache.cancelQueries({ queryKey: ['sessions'] });
-        cache.setQueriesData<InfiniteData<Session[]>>({ queryKey: ['sessions'] }, (data) =>
-          data && { ...data, pages: data.pages.map((page) => page.filter((item) => item.id !== id)) });
-        await cache.cancelQueries({ queryKey: ['station-records'] });
-        cache.setQueriesData<StationRecord[]>({ queryKey: ['station-records'] }, (data) =>
-          data?.filter((record) => record.session_id !== id));
-        for (const runtime of runtimes.current) {
-          const threads = runtime.threads();
-          const state = threads.getState();
-          const current = state.threadItems.find((item) => item.id === state.mainThreadId);
-          if (current?.remoteId === id) {
-            await threads.switchToNewThread();
+        try {
+          await cache.cancelQueries({ queryKey: ['sessions'] });
+          cache.setQueriesData<InfiniteData<Session[]>>({ queryKey: ['sessions'] }, (data) =>
+            data && { ...data, pages: data.pages.map((page) => page.filter((item) => item.id !== id)) });
+          await cache.cancelQueries({ queryKey: ['station-records'] });
+          cache.setQueriesData<StationRecord[]>({ queryKey: ['station-records'] }, (data) =>
+            data?.filter((record) => record.session_id !== id));
+          for (const runtime of runtimes.current) {
+            const threads = runtime.threads();
+            const state = threads.getState();
+            const current = state.threadItems.find((item) => item.id === state.mainThreadId);
+            if (current?.remoteId === id) {
+              await threads.switchToNewThread();
+            }
+            void threads.reload();
           }
-          void threads.reload();
+        } catch {
+          // 同步失败时仍由 refresh() 从服务端重新拉取最新分页边界。
+        } finally {
+          refresh();
         }
-        refresh();
       }, detail);
     },
     async rename(id, title) {

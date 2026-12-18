@@ -70,18 +70,16 @@ export function useConversationLoading() {
   });
 }
 
-export function RecoveryNotice() {
-  const recovery = useContext(RecoveryContext);
+function ActiveRecoveryNotice({ error, runtime }: { error: Exclude<RecoveryError, null>; runtime: ReturnType<typeof useLangGraphRuntime> }) {
   const messages = useAuiState((state) => state.thread.messages);
   const isRunning = useAuiState((state) => state.thread.isRunning);
   const lastMessage = messages.at(-1);
   const hasMessageError = lastMessage?.role === 'assistant'
     && lastMessage.status?.type === 'incomplete'
     && lastMessage.status.reason === 'error';
-  if (!recovery?.error || (recovery.error === 'run' && (hasMessageError || isRunning))) {
+  if (error === 'run' && (hasMessageError || isRunning)) {
     return null;
   }
-  const { error, runtime } = recovery;
   const retry = () => {
     const question = [...messages].reverse().find((message) => message.role === 'user');
     if (error === 'run' && question) {
@@ -98,6 +96,14 @@ export function RecoveryNotice() {
       </Button>
     </div>
   );
+}
+
+export function RecoveryNotice() {
+  const recovery = useContext(RecoveryContext);
+  if (!recovery?.error) {
+    return null;
+  }
+  return <ActiveRecoveryNotice error={recovery.error} runtime={recovery.runtime} />;
 }
 
 export function AssistantProvider({ client, children, scope }: { client: LmaClient; children: ReactNode; scope?: StationConversationScope }) {

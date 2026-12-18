@@ -125,20 +125,25 @@ export function SiteEnvironmentCard({ environment }: { environment: SiteEnvironm
     }
     const placeLabels = () => placeMapMarkerLabels(map, container, markers);
     const onMapClick = () => setSelectedIndex(null);
+    const loadTimeout = window.setTimeout(() => setMapError('高德地图暂时不可用，请检查地图密钥授权和网络后刷新。'), 20000);
+    const onComplete = () => {
+      window.clearTimeout(loadTimeout);
+      setMapError('');
+      placeLabels();
+    };
     map.on('click', onMapClick);
     map.on('mapmove', placeLabels);
     map.on('zoomchange', placeLabels);
     map.on('resize', placeLabels);
-    map.on('complete', placeLabels);
-    const loadTimeout = window.setTimeout(() => setMapError('高德地图暂时不可用，请检查地图密钥授权和网络后刷新。'), 20000);
-    map.on('complete', () => {
-      window.clearTimeout(loadTimeout);
-      setMapError('');
-    });
+    map.on('complete', onComplete);
     return () => {
       unbindWheel();
       window.clearTimeout(loadTimeout);
       map.off('click', onMapClick);
+      map.off('mapmove', placeLabels);
+      map.off('zoomchange', placeLabels);
+      map.off('resize', placeLabels);
+      map.off('complete', onComplete);
       map.destroy();
       mapRef.current = null;
       allMarkersRef.current = [];
