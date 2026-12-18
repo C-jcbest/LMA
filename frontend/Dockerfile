@@ -3,7 +3,12 @@ FROM node:22-alpine AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
+ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN --mount=type=cache,id=lma-pnpm,target=/pnpm/store,sharing=locked \
+    registry="${NPM_REGISTRY%/}"; \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_NPM_REGISTRY="$registry" \
+    npm_config_registry="$registry" \
     pnpm install --frozen-lockfile --store-dir=/pnpm/store
 COPY . .
 RUN pnpm build

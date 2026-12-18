@@ -80,7 +80,7 @@ CI 和人工发布统一使用 `ops/package-release.py` 打包指定提交，不
 
 后端 pip 和前端 pnpm 使用 BuildKit 缓存挂载保存已下载的包；依赖清单变化后也可复用下载，依赖清单未变化时仍优先命中整个安装层。缓存只留在构建器中，不进入运行镜像；不要在每次发布前清空构建缓存。
 
-后端包源由 Compose 构建参数 `LMA_PIP_INDEX_URL` 控制，默认 `https://pypi.org/simple`。腾讯云生产服务器在 `/opt/lma/shared/.env` 配置 `LMA_PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple/`，仅在构建安装时使用该包源；不自动切换其他来源。当前固定版本的直接依赖已核验可从腾讯镜像取得，间接依赖和平台适配以实际构建结果为准。迁移服务和 API 服务共用同一后端构建配置。
+后端包源由 Compose 构建参数 `LMA_PIP_INDEX_URL` 控制，默认 `https://pypi.org/simple`；前端包源由 `LMA_NPM_REGISTRY` 控制，默认 `https://registry.npmjs.org`（同时作用于 Corepack 获取 pnpm 与 `pnpm install`）。腾讯云生产服务器在 `/opt/lma/shared/.env` 配置 `LMA_PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple/` 与 `LMA_NPM_REGISTRY=https://mirrors.cloud.tencent.com/npm/`，仅在构建安装时使用该包源；不自动切换其他来源。当前固定版本的直接依赖已核验可从腾讯镜像取得，间接依赖和平台适配以实际构建结果为准。迁移服务和 API 服务共用同一后端构建配置。
 
 部署先构建镜像；已有版本在构建期间继续运行。更新容器前对现有云端数据库执行 pg_dump，随后由一次性 migrate 服务运行官方 checkpointer setup，再等待服务健康。仅在 API 与首页检查成功后更新 current。容器切换时可能短暂中断，正在运行的请求可能停止；本方案不承诺零停机。测试成功不代表外部监测平台和模型始终可用。
 

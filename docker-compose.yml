@@ -63,7 +63,10 @@ services:
 
   frontend:
     image: lma-frontend:${LMA_RELEASE:-local}
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        NPM_REGISTRY: ${LMA_NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8081:80"
