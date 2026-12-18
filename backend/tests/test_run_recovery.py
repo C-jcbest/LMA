@@ -210,7 +210,7 @@ class RunRecoveryTests(unittest.TestCase):
                             {'messages': [HumanMessage(id='question-1', content='复核并留档')]},
                             {'configurable': {'thread_id': session}},
                         )
-                indexed = [item for item in await storage.session_conclusions() if str(item['session_id']) == session]
+                indexed = next(row['conclusions'] for row in await storage.list(100, 0) if str(row['id']) == session)
                 self.assertEqual([(item['station_uuid'], item['status']) for item in indexed], [(STATION, '需人工复核')])
                 history = await storage.station_history(STATION)
                 self.assertEqual(history['conclusions'][0]['begin_time'], '2026-11-01 00:00:00')
@@ -233,7 +233,7 @@ class RunRecoveryTests(unittest.TestCase):
                 await storage.record_station_mentions(session, 'kept-question', '保留', {STATION: '故障回归站'})
                 await storage.record_station_mentions(session, 'replaced-question', '替换', {STATION: '故障回归站'})
                 await storage.prune_branch(session, tool_call_ids=['kept-call'], message_ids=['kept-question'])
-                indexed = [item for item in await storage.session_conclusions() if str(item['session_id']) == session]
+                indexed = next(row['conclusions'] for row in await storage.list(100, 0) if str(row['id']) == session)
                 self.assertEqual([item['status'] for item in indexed], ['持续关注'])
                 records = [row['anchor_id'] for row in await storage.station_records(STATION) if str(row['session_id']) == session]
                 self.assertEqual(records, ['kept-question'])
@@ -256,7 +256,7 @@ class RunRecoveryTests(unittest.TestCase):
                 write.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await write
-                indexed = [item for item in await storage.session_conclusions() if str(item['session_id']) == session]
+                indexed = next(row['conclusions'] for row in await storage.list(100, 0) if str(row['id']) == session)
                 self.assertEqual(len(indexed), 1)
 
                 async def failing():

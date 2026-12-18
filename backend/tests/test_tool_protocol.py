@@ -284,11 +284,25 @@ class ToolProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["days_count"], 45)
         self.assertEqual(summary["notable_rain_days"][0]["date"], days[20])
 
-    def test_cause_question_activates_multi_source_correlation_skill(self):
-        from langchain_core.messages import HumanMessage
-        from app.agent.skills import route
-        selected = [skill.id for skill in route(HumanMessage(content="为什么持续位移？"))]
-        self.assertIn("multi-source-correlation", selected)
+    def test_monthly_rain_distinguishes_unknown_from_dry(self):
+        days = [{"date": f"2026-11-{i:02d}", "value": None} for i in range(1, 31)]
+        points = [{"time": day["date"], "n": 0.001 * i} for i, day in enumerate(days)]
+        month = weather._monthly_rain_displacement(days, points)["months"][0]
+        self.assertEqual(month["rain_valid_days"], 0)
+        self.assertIsNone(month["rain_mm"])
+        self.assertIsNone(month["rainy_days"])
+        days[1]["value"] = 0
+        month = weather._monthly_rain_displacement(days, points)["months"][0]
+        self.assertEqual((month["rain_valid_days"], month["rain_mm"]), (1, 0))
+
+    def test_monthly_axis_excludes_rain_response_buffer(self):
+        days = [{"date": "2026-11-01", "value": 0}, {"date": "2026-11-02", "value": 0}]
+        points = [{"time": "2026-10-28", "n": 0, "e": 1},
+                  {"time": "2026-11-01", "n": 0, "e": 0},
+                  {"time": "2026-11-02", "n": .029, "e": 0}]
+        result = weather._monthly_rain_displacement(days, points)
+        self.assertEqual(result["axis"], "n")
+        self.assertEqual(result["months"][0]["main_axis_net_mm"], 29)
 
     async def test_empty_weather_payload_returns_success(self):
         with patch.object(weather, "_fetch_json", AsyncMock(return_value={})):

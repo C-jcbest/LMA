@@ -56,7 +56,7 @@ const stationTimeline = {
   series: gnssResult('timeline', '2026-11-01 00:00:00').artifact.data,
   records: [{
     session_id: 'report-session', anchor_id: 'question-1', session_name: '测试分组巡检', status: '需人工复核',
-    reason: '长期同向变化', created_at: '2026-11-08T00:00:00Z',
+    questions: [{ anchor_id: 'question-1', question: '查看变化' }], reason: '长期同向变化', created_at: '2026-11-08T00:00:00Z',
   }],
 };
 
@@ -104,7 +104,7 @@ async function mockApi(page: Page) {
   await page.route('**/api/inspections/latest', (route) => route.fulfill({
     json: { running: null, latest_attempt: null, inspection: null, stations: [] },
   }));
-  await page.route('**/api/sessions/conclusions', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/stations/*/records', (route) => route.fulfill({ json: stationTimeline.records }));
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has('station_uuid') ? [] : [session] }));
   await page.route('**/api/sessions/report-session', (route) => route.fulfill({ json: session }));
   await page.route('**/api/sessions/report-session/state', (route) => route.fulfill({
@@ -180,6 +180,8 @@ test('首页提问创建独立调查，原会话草稿不被覆盖', async ({ pa
   await composer.fill('原会话未完成的草稿');
   await page.getByRole('button', { name: '今日', exact: true }).click();
   expect(created).toBe(0);
+  await expect(composer).not.toBeVisible();
+  await page.getByRole('button', { name: '新调查', exact: true }).click();
   await expect(composer).toHaveValue('');
   await composer.fill('调查一个新的问题');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
@@ -201,9 +203,8 @@ test('调查记录在测点对话栏打开并定位追问', async ({ page }) => 
   ];
   await page.route('**/api/sessions/report-session/state', (route) => route.fulfill({ json: { values: { messages: history }, latest_run: null } }));
   await page.route('**/api/stations/*/rainfall*', (route) => route.fulfill({ json: stationRainfall }));
-  await page.route('**/api/stations/*/timeline*', (route) => route.fulfill({ json: {
-    ...stationTimeline, records: [{ ...stationTimeline.records[0], anchor_id: 'followup' }],
-  } }));
+  await page.route('**/api/stations/*/timeline*', (route) => route.fulfill({ json: stationTimeline }));
+  await page.route('**/api/stations/*/records', (route) => route.fulfill({ json: [{ ...stationTimeline.records[0], anchor_id: 'followup' }] }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?station=测试点 A');
   await page.getByRole('button', { name: /需人工复核.*长期同向变化/ }).click();
@@ -212,7 +213,7 @@ test('调查记录在测点对话栏打开并定位追问', async ({ page }) => 
   const target = page.getByText('接下来观察什么？');
   await expect(target).toBeInViewport();
   await expect(page).toHaveURL(/stationThread=report-session/);
-  await expect(page.getByRole('main').getByText('测试分组巡检', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByTitle('测试分组巡检', { exact: true })).toBeVisible();
   await page.reload();
   await expect(target).toBeInViewport();
   await expect(page.getByRole('radio', { name: 'AI 调查', exact: true })).toHaveAttribute('aria-checked', 'true');
@@ -453,13 +454,14 @@ test('今日页只列建议调查的测点，点击进入测点页直接看数�
   });
   await page.setViewportSize({ width: 320, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/?page=home');
 
   await expect(page.getByRole('heading', { name: /3 个测点.*1 个.*建议调查/ })).toBeVisible();
   expect(await page.getByRole('region', { name: '今日页面', exact: true }).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.getByRole('list', { name: '建议调查的测点' }).getByRole('button', { name: /^查看 / })).toHaveCount(1);
   const attention = page.getByRole('list', { name: '建议调查的测点' });
   await expect(attention.getByText('北向持续变化')).toBeVisible();
+  await expect(attention.getByRole('list', { name: '初筛线索' })).not.toContainText('mm');
   await expect(attention.getByText('新出现')).toBeVisible();
   await expect(attention.getByText('上次调查 · 持续关注')).toBeVisible();
   await expect(page.getByRole('button', { name: /1 个未见明显变化.*1 个数据待核查.*全部测点/ })).toBeVisible();
@@ -496,13 +498,37 @@ test('今日页只列建议调查的测点，点击进入测点页直接看数�
   await expect(page.getByText('2026-10-01 至 2026-10-21')).toBeVisible();
 
   expect(timelineStations).not.toContain('测试点 B');
-  await page.getByRole('button', { name: '同组对比' }).click();
+  await page.getByRole('button', { name: '对比测点' }).click();
+  await page.getByRole('checkbox', { name: /测试点 B/ }).check();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
   await expect.poll(() => timelineStations).toContain('测试点 B');
 
   await page.getByRole('button', { name: /需人工复核.*长期同向变化/ }).click();
   await expect(page).toHaveURL(/station=/);
   await expect(page.getByRole('complementary', { name: 'AI 调查' }).getByText(fallbackText)).toBeVisible();
   expect(runRequests).toBe(0);
+});
+
+test('全站可选视觉初判，专项服务失败时不改发普通巡检', async ({ page }) => {
+  await mockApi(page);
+  let ordinaryRuns = 0;
+  await page.route('**/api/inspections', (route) => {
+    ordinaryRuns += 1;
+    return route.fulfill({ status: 202, json: { id: 'ordinary' } });
+  });
+  await page.route('**/api/lab/scopes', (route) => route.fulfill({ json: { groups: [] } }));
+  await page.route('**/api/lab/inspections*', (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({ status: 409, json: { detail: 'busy' } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/?page=home');
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  await page.getByRole('checkbox', { name: '加入视觉初判' }).check();
+  await page.getByRole('button', { name: '开始巡检' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('巡检未能启动，请稍后重试。');
+  expect(ordinaryRuns).toBe(0);
 });
 
 test('巡检中断后可重新启动，显示进度并恢复结果', async ({ page }) => {
@@ -523,21 +549,24 @@ test('巡检中断后可重新启动，显示进度并恢复结果', async ({ pa
     return route.fulfill({ status: 202, json: { id: 'inspection-2' } });
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/?page=home');
 
-  await expect(page.getByRole('heading', { name: '今天要查哪个测点？' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今日巡检' })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('巡检已中断');
   const input = page.getByRole('textbox', { name: '输入监测问题' });
-  await input.fill('保留我的调查问题');
+  await expect(input).not.toBeVisible();
+  await page.route('**/api/lab/scopes', (route) => route.fulfill({ json: { groups: [] } }));
+  await page.route('**/api/lab/inspections*', (route) => route.fulfill({ json: [] }));
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: '加入视觉初判' })).not.toBeChecked();
   await page.getByRole('button', { name: '开始巡检' }).click();
   await expect(page.getByRole('button', { name: '巡检中 1/3' })).toBeDisabled();
   expect(startCount).toBe(1);
 
   state = inspection;
   await expect(page.getByRole('heading', { name: /1 个.*建议调查/ })).toBeVisible({ timeout: 6000 });
-  await expect(page.getByRole('button', { name: '重新巡检' })).toBeEnabled();
-  await expect(input).toHaveValue('保留我的调查问题');
-  await expect(page.getByRole('textbox', { name: '输入监测问题' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: '巡检', exact: true })).toBeEnabled();
+  await expect(input).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
@@ -877,4 +906,24 @@ test('失效测点链接不重复请求，可以直接回到测点列表', async
   await expect.poll(() => responses.toSorted()).toEqual(['rainfall', 'timeline']);
   await page.getByRole('button', { name: '查看测点列表' }).click();
   await expect(page).toHaveURL(/page=stations/);
+});
+
+test('今日只预填调查，用户能继续编辑，取消不会创建会话', async ({ page }) => {
+  await mockApi(page);
+  let submissions = 0;
+  await page.route('**/api/inspections/latest', (route) => route.fulfill({ json: inspection }));
+  await page.route('**/api/sessions', (route) => {
+    submissions++;
+    return route.abort();
+  });
+  await page.goto('/?page=home');
+  await expect(page.getByRole('textbox', { name: '输入监测问题' })).toHaveCount(0);
+  await page.getByRole('button', { name: '发起调查 测试点 A' }).click();
+  const input = page.getByRole('textbox', { name: '输入监测问题' });
+  await expect(input).toHaveValue(/测试点 A/);
+  await input.fill('我想调整时间');
+  await page.getByRole('button', { name: '今日', exact: true }).click();
+  await page.getByRole('button', { name: '新调查', exact: true }).click();
+  await expect(input).toHaveValue('我想调整时间');
+  expect(submissions).toBe(0);
 });

@@ -13,7 +13,7 @@ interface NavigationLocation {
 interface NavigationValue extends NavigationLocation {
   goHome: () => void;
   showConversation: (resultAnchor?: string) => void;
-  startConversation: () => void;
+  startConversation: (draft?: string) => void;
   returnFromStation: () => void;
   goStations: () => void;
   goRecords: () => void;
@@ -35,7 +35,7 @@ const readLocation = (): NavigationLocation => {
     return { page, stationUuid: null };
   }
   return {
-    page: page === 'conversation' || params.has('threadId') ? 'conversation' : 'home',
+    page: 'conversation',
     stationUuid: null,
     resultAnchor: params.get('result') ?? undefined,
   };
@@ -89,8 +89,13 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     ...location,
     goHome: () => navigate({ page: 'home', stationUuid: null }),
     showConversation: (resultAnchor) => navigate({ page: 'conversation', stationUuid: null, resultAnchor }),
-    startConversation: () => {
-      void aui.threads().switchToNewThread();
+    startConversation: async (draft) => {
+      await aui.threads().switchToNewThread();
+      if (draft) {
+        const composer = aui.composer();
+        const existing = composer.getState().text;
+        composer.setText(existing.trim() ? existing + '\n' + draft : draft);
+      }
       navigate({ page: 'conversation', stationUuid: null });
     },
     returnFromStation: () => navigate(stationOrigin.current),

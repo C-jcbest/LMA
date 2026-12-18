@@ -22,13 +22,7 @@ interface StationListItem extends Omit<InspectionStation, 'screening'>, StationD
   screening: Screening | null;
 }
 
-type Filter = 'all' | 'attention' | 'unavailable';
-
-const FILTERS: readonly { value: Filter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'attention', label: '建议调查' },
-  { value: 'unavailable', label: '数据待核查' },
-];
+type Filter = 'all' | 'attention' | 'unavailable' | 'mobile' | 'facility';
 
 const SCREENING_ORDER: Record<Screening, number> = {
   建议调查: 0,
@@ -38,6 +32,8 @@ const SCREENING_ORDER: Record<Screening, number> = {
 };
 
 const matchesFilter = (station: StationListItem, filter: Filter) => {
+  if (filter === 'mobile') return Boolean(station.station_type?.startsWith('移动站'));
+  if (filter === 'facility') return station.station_type === '基准站' || station.station_type === '中继站';
   if (filter === 'attention') {
     return station.screening === '建议调查';
   }
@@ -214,6 +210,8 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
   );
   const filterOptions = useMemo<SegmentedOption[]>(() => [
     { value: 'all', label: '全部', count: scopedStations.length },
+    { value: 'mobile', label: '移动站', count: scopedStations.filter((item) => matchesFilter(item, 'mobile')).length },
+    { value: 'facility', label: '基准与中继', count: scopedStations.filter((item) => matchesFilter(item, 'facility')).length },
     { value: 'attention', label: '建议调查', count: scopedStations.filter((item) => matchesFilter(item, 'attention')).length },
     { value: 'unavailable', label: '数据待核查', count: scopedStations.filter((item) => matchesFilter(item, 'unavailable')).length },
   ], [scopedStations]);
@@ -314,7 +312,7 @@ export const StationsPage: FC<{ active?: boolean }> = ({ active = true }) => {
                 </div>
               </>
             )}
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="mt-3 flex max-w-full items-center gap-3 overflow-x-auto">
               <Segmented label="筛选" value={filter} options={filterOptions} onValueChange={(value) => setFilter(value as Filter)} />
             </div>
             {active && activeGroup !== ALL_GROUPS && (

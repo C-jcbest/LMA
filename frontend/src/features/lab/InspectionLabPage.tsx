@@ -51,14 +51,16 @@ const LabUserMessage: FC = () => null;
 interface ScopePickerProps {
   groups: readonly LabScopeGroup[];
   onStart: (scope: LabScope, label: string) => void;
+  onFullStart?: () => void;
   onStop?: () => void;
   isRunning: boolean;
   isStopping: boolean;
   disabled: boolean;
 }
 
-const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onStop, isRunning, isStopping, disabled }) => {
+const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onFullStart, onStop, isRunning, isStopping, disabled }) => {
   const [kind, setKind] = useState<ScopeKind>('all');
+  const [includeVisual, setIncludeVisual] = useState(false);
   const [groupUuid, setGroupUuid] = useState('');
   const [stationUuid, setStationUuid] = useState('');
   const stations = groups.flatMap((group) => group.stations.map((station) => ({ ...station, groupName: group.group_name })));
@@ -78,9 +80,25 @@ const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onStop, isRunning,
     label = station ? station.station_name : '';
   }
 
+  function startSelected() {
+    if (!scope) return;
+    if (scope.kind === 'all' && onFullStart && !includeVisual) {
+      onFullStart();
+      return;
+    }
+    onStart(scope, label);
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Segmented label="巡检范围" value={kind} options={SCOPE_OPTIONS} onValueChange={(value) => setKind(value as ScopeKind)} />
+      {kind === 'all' && onFullStart && (
+        <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4 accent-foreground" checked={includeVisual}
+            onChange={(event) => setIncludeVisual(event.target.checked)} />
+          加入视觉初判
+        </label>
+      )}
       {kind === 'group' && (
         <Select value={effectiveGroupUuid} onValueChange={setGroupUuid}>
           <SelectTrigger size="sm" aria-label="选择分组" className="min-w-44"><SelectValue placeholder="选择分组" /></SelectTrigger>
@@ -109,7 +127,7 @@ const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onStop, isRunning,
           {isStopping ? '正在停止…' : '停止巡检'}
         </Button>
       ) : (
-        <Button type="button" size="sm" disabled={disabled || scope === null} onClick={() => scope && onStart(scope, label)}>
+        <Button type="button" size="sm" disabled={disabled || scope === null} onClick={startSelected}>
           <PlayIcon className="size-3.5" aria-hidden />
           开始巡检
         </Button>
@@ -118,14 +136,13 @@ const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onStop, isRunning,
   );
 };
 
-const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) => {
+const ScopedInspectionBody: FC<{ compact?: boolean; onFullStart?: () => void }> = ({ compact = false, onFullStart }) => {
   const client = useContext(LmaClientContext)!;
   const queryClient = useQueryClient();
   const aui = useAui();
   const { reload: reloadInspection } = useInspection();
   const currentId = useAuiState((state) =>
     state.threads.threadItems.find((item) => item.id === state.threads.mainThreadId)?.remoteId);
-  const hasMessages = useAuiState((state) => state.thread.messages.length > 0);
   const isLoading = useAuiState((state) => state.thread.isLoading);
   const isRunning = useAuiState((state) => state.thread.isRunning);
   const openInspection = useOpenLabInspection();
@@ -205,7 +222,8 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
         {scopes.isError && <p role="alert" className="text-sm text-muted-foreground">测点列表尚未载入。</p>}
         <ScopePicker
           groups={scopes.data ?? []}
-          onStart={(scope, label) => void start(scope, label)}
+          onStart={start}
+          onFullStart={onFullStart}
           onStop={() => void stop()}
           isRunning={isRunning}
           isStopping={isStopping}
@@ -236,9 +254,6 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
 
       <div className="mt-6">
         {isLoading && <p className="text-sm text-muted-foreground">正在载入巡检结果…</p>}
-        {!isLoading && !hasMessages && pendingStart === null && (
-          <p className="rounded-lg bg-muted/50 px-4 py-6 text-center text-sm text-muted-foreground">选择范围后开始巡检。</p>
-        )}
         {currentId && !isRunning && history.data?.some((item) => item.id === currentId && item.status === 'success') && (
           <div className="mb-4"><InspectionDownloads key={currentId} id={currentId} /></div>
         )}
@@ -250,6 +265,7 @@ const ScopedInspectionBody: FC<{ compact?: boolean }> = ({ compact = false }) =>
 
 export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boolean) => void }> = ({ open, onOpenChange }) => {
   const client = useContext(LmaClientContext);
+  const { start } = useInspection();
   if (!client) {
     return null;
   }
@@ -272,7 +288,10 @@ export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boo
         </SheetHeader>
         <AuiProvider extends={null} config={AuiConfig({})}>
           <LabRuntimeProvider client={client}>
-            <ScopedInspectionBody compact />
+            <ScopedInspectionBody compact onFullStart={() => {
+              handleOpenChange(false);
+              start();
+            }} />
           </LabRuntimeProvider>
         </AuiProvider>
       </SheetContent>

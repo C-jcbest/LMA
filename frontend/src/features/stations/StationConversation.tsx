@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
-import { AuiConfig, AuiProvider, useAuiEvent, useAuiState } from '@assistant-ui/react';
+import { useSessions } from "@/features/records/Sessions";
+import { useAui, AuiConfig, AuiProvider, useAuiEvent, useAuiState } from '@assistant-ui/react';
 import { AssistantProvider } from '@/app/providers/AssistantProvider';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { StationInspector } from '@/features/monitoring/StationInspector';
@@ -10,6 +11,9 @@ function InvestigationEvents({ onComplete, onRunningChange, active }: {
   onRunningChange: (running: boolean) => void;
   active: boolean;
 }) {
+  const aui = useAui();
+  const { register } = useSessions();
+  useEffect(() => register(aui), [aui, register]);
   const { closeInspector } = useStationInspector();
   const sessionId = useAuiState((state) => state.threads.threadItems.find((item) => item.id === state.threads.mainThreadId)?.remoteId);
   useEffect(() => {

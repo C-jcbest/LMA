@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState, type FC } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/react';
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, MapPinIcon, Maximize2, Minimize2, PlusIcon, XIcon } from 'lucide-react';
@@ -12,25 +12,28 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
-import { Toggle } from '@/components/ui/toggle';
+import { ComparePicker } from './ComparePicker';
+import { askTargetsOfRunConfig, setAskTargets, type AskTarget } from '@/features/monitoring/ask-targets';
 import { Segmented } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
-import { FindingChips, findingLabel, triggersOf } from '@/features/inspection/findings';
+import { FindingChips, triggersOf } from '@/features/inspection/findings';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import { useChartColors } from '@/features/monitoring/chartColors';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
+import { useSessions } from '@/features/records/Sessions';
+import { useSessionUndo } from '@/components/ui/motion-primitives';
 import { WindowMetrics } from '@/features/monitoring/StationInspector';
 import { chartClock, chartDay, chartMillis } from '@/features/monitoring/chart-time';
 import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
 import { StatusDot } from '@/features/monitoring/status';
-import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, peerSeriesFor, type DailyRainfall, type PeerSeries } from '@/features/monitoring/timeline';
+import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, compareStations, type DailyRainfall, type ComparisonMetric, type StationComparison } from '@/features/monitoring/timeline';
 import { RainEvents } from '@/features/monitoring/RainEvents';
 import type { MapStation, ReferenceStation } from '@/features/monitoring/StationMap';
 import type { ChartRange, ChartSelection } from '@/features/monitoring/TimelineChart';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from 'cn';
 import { ApiRequestError } from '@/services/api';
-import type { InspectionStation, ScreeningFinding, StationRecord, StationWindow, TimelineDays } from '@/services/api';
+import type { ScreeningFinding, StationRecord, StationWindow, TimelineDays } from '@/services/api';
 import type { GnssArtifactData, RainEvent } from '@/types/envelope';
 
 const TimelineChart = lazy(() => import('@/features/monitoring/TimelineChart'));
@@ -202,24 +205,28 @@ const DisplacementChart: FC<{
   rainEvents?: readonly RainEvent[];
   rainfallDaily?: ReadonlyArray<{ date: string; value: number | null }>;
   rainThresholdMm?: number;
-  peers: readonly PeerSeries[];
+  comparison?: StationComparison;
   findings: readonly ScreeningFinding[];
   onAsk: () => void;
   disabled: boolean;
-}> = ({ stationName, data, rainfall, rainEvents, rainfallDaily, rainThresholdMm, peers, findings, onAsk, disabled }) => {
+}> = ({ stationName, data, rainfall, rainEvents, rainfallDaily, rainThresholdMm, comparison, findings, onAsk, disabled }) => {
   const { attachAskTarget, composerInputRef } = useStationInspector();
   const isLoading = useConversationLoading();
   const chartColors = useChartColors();
   const [range, setRange] = useState<ChartRange | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
-  const mode = peers.length > 0 ? 'peers' : 'components';
+  const aui = useAui();
   const option = useMemo(
-    () => buildTimelineOption({ data, rainfall, peers, mode, findings }, chartColors),
-    [data, rainfall, peers, mode, findings, chartColors],
+    () => buildTimelineOption({ data, rainfall, peers: [], mode: 'components', comparison, findings }, chartColors),
+    [data, rainfall, comparison, findings, chartColors],
   );
 
   const askAbout = (target: ChartRange | ChartSelection) => {
-    attachAskTarget({ kind: target.kind ?? 'displacement', stationUuid: data.station_uuid, stationName, start: target.start, end: target.end });
+    if (target.kind === 'rainfall') {
+      attachAskTarget({ kind: 'rainfall', stationUuid: data.station_uuid, stationName, start: target.start, end: target.end });
+    } else {
+      setAskTargets(aui, windowTargets(data, comparison, target));
+    }
     onAsk();
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -248,7 +255,7 @@ const DisplacementChart: FC<{
         <ErrorBoundary fallbackTitle="时间轴渲染异常">
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             <TimelineChart
-              viewKey={`${data.station_uuid}:${data.begin_time}:${data.end_time}:${mode}`}
+              viewKey={`${data.station_uuid}:${data.begin_time}:${data.end_time}:${comparison?.metric ?? 'components'}`}
               option={option}
               label={`${stationName} 位移时间轴`}
               resetSignal={resetSignal}
@@ -314,8 +321,22 @@ const RecordList: FC<{ records: readonly StationRecord[]; selected: { sessionId?
             <span className="inline-flex items-center gap-2 whitespace-nowrap">
               <StatusDot status={record.status} />{statusLabel}
             </span>
-            <span className="text-muted-foreground min-w-0 truncate">{record.reason}</span>
+            <span className="min-w-0">
+              <span className="block truncate">{record.session_name}</span>
+              <span className="block truncate text-muted-foreground">{record.reason}</span>
+            </span>
           </button>
+          {record.questions.length > 1 && (
+            <details className="ms-4 text-sm">
+              <summary className="cursor-pointer py-1 text-muted-foreground">{record.questions.length} 次提问</summary>
+              {record.questions.map(({ anchor_id, question }) => (
+                <button key={anchor_id} className="block w-full truncate rounded-lg p-2 text-left hover:bg-muted"
+                  onClick={() => void onOpen({ ...record, anchor_id }).catch(() => setHasError(true))}>
+                  {question}
+                </button>
+              ))}
+            </details>
+          )}
         </li>
         );
       })}
@@ -324,41 +345,54 @@ const RecordList: FC<{ records: readonly StationRecord[]; selected: { sessionId?
   );
 };
 
-const StationAsk: FC<{ stationName: string; inspection: InspectionStation | undefined }> = ({ stationName, inspection }) => {
+function windowTargets(data: GnssArtifactData, comparison?: StationComparison, range?: ChartRange): AskTarget[] {
+  const axis = comparison?.lines.length ? comparison.metric : undefined;
+  const stations = comparison?.lines.length ? comparison.lines : [{ id: data.station_uuid, name: data.station_name }];
+  const times = comparison?.lines.length ? comparison.times : undefined;
+  const start = range?.start ?? chartMillis(times?.[0] ?? data.begin_time);
+  const end = range?.end ?? chartMillis(times?.at(-1) ?? data.end_time);
+  return stations.map((item) => ({
+    stationUuid: item.id, stationName: item.name, kind: 'displacement', axis, start, end,
+  }));
+}
+
+function StationWindowContext({ data, comparison, enabled }: {
+  data?: GnssArtifactData | null;
+  comparison?: StationComparison;
+  enabled: boolean;
+}) {
   const aui = useAui();
-  const isLoading = useConversationLoading();
-  const needsLook = inspection?.screening === '建议调查';
-  const leads = inspection ? triggersOf(inspection.findings).map(findingLabel) : [];
-  const question = leads.length > 0
-    ? `调查 ${stationName} 的近期变化，巡检线索：${leads.join('、')}`
-    : `调查 ${stationName} 的近期变化`;
+  const loading = useConversationLoading();
+  const thread = useAuiState((s) => s.threads.mainThreadId);
+  const started = useAuiState((s) => s.thread.messages.length > 0);
+  const lastAuto = useRef<AskTarget[]>([]);
+  useEffect(() => {
+    if (!enabled || loading || started || !data?.points.length) return;
+    const current = askTargetsOfRunConfig(aui.composer().getState().runConfig);
+    // 用户框选或引用的范围优先于自动带入的窗口。
+    if (current.some((target) => !lastAuto.current.includes(target))) return;
+    const targets = windowTargets(data, comparison);
+    lastAuto.current = targets;
+    setAskTargets(aui, targets);
+  }, [aui, thread, data, enabled, comparison, loading, started]);
+  return null;
+}
 
-  const suggestions = [
-    { label: needsLook ? '调查 ' + stationName : '近 7 天有何变化', question: needsLook ? question : stationName + ' 近 7 天位移有何变化？' },
-    { label: '与同组测点对比', question: '对比 ' + stationName + ' 和同组移动站近 90 天的变化，标明共同观测时段。' },
-    { label: '回溯长期活动区间', question: '回溯 ' + stationName + ' 近两年的形变活动区间，说明可评估范围和限制。' },
-  ];
-
+function StationAsk({ comparing }: { comparing: boolean }) {
+  const aui = useAui();
+  const { composerInputRef } = useStationInspector();
+  const draft = useAuiState((s) => s.composer.text);
+  if (draft.trim()) return null;
+  const question = comparing ? '这些测点在所选时段的变化是否同步？' : '这段时间的位移有什么变化？';
   return (
-    <div className="aui-thread-welcome-root flex flex-col gap-4 py-5">
-      <h2 className="text-lg font-semibold tracking-tight">{stationName}</h2>
-      <div className="flex flex-col items-start gap-2">
-        {suggestions.map((item) => (
-          <Button
-            key={item.label}
-            type="button"
-            variant="outline"
-            disabled={isLoading}
-            className="max-w-full rounded-full font-normal"
-            onClick={() => aui.thread().append({ role: 'user', content: [{ type: 'text', text: item.question }] })}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
+    <div className="aui-thread-welcome-root py-5">
+      <Button variant="outline" className="rounded-full font-normal" onClick={() => {
+        aui.composer().setText(question);
+        composerInputRef.current?.focus();
+      }}>{question}</Button>
     </div>
   );
-};
+}
 
 function retryStationRequest(failures: number, error: Error) {
   if (error instanceof ApiRequestError && [400, 401, 403, 404, 422].includes(error.status)) {
@@ -371,7 +405,13 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const client = useLmaClient();
   const globalAui = useAui();
   const { goStations, openStation, returnFromStation, resultAnchor: recordAnchor, showStationResult: setRecordAnchor } = useNavigation();
-  const { latest, reload: reloadInspection } = useInspection();
+  const { latest } = useInspection();
+  const { refresh } = useSessions();
+  const { pendingIds } = useSessionUndo();
+  const records = useQuery({
+    queryKey: ['station-records', stationUuid],
+    queryFn: ({ signal }) => client.getStationRecords(stationUuid, signal),
+  });
   const isSideBySide = useMediaQuery('(min-width: 1100px)');
   const queryClient = useQueryClient();
   const [timeWindow, updateTimeWindow] = useState<StationWindow>(() => storedWindow(stationUuid));
@@ -383,7 +423,8 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     }
   };
   const [isEditingRange, setIsEditingRange] = useState(false);
-  const [showPeers, setShowPeers] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [metric, setMetric] = useState<ComparisonMetric>('horizontal');
   const [showLocationMap, setShowLocationMap] = useState(false);
   const timelineQuery = useQuery({
     queryKey: ['station-timeline', stationUuid, timeWindow],
@@ -408,7 +449,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const hasError = timelineQuery.isError;
   const missingStation = timelineQuery.error instanceof ApiRequestError && timelineQuery.error.status === 404;
   const [panel, setPanel] = useState<Panel>(() => new URL(window.location.href).searchParams.has('stationThread') ? 'chat' : 'data');
-  const [chatMode, setChatMode] = useState<'split' | 'closed' | 'expanded'>('split');
+  const [chatMode, setChatMode] = useState<'split' | 'closed' | 'expanded'>(() => panel === 'chat' ? 'split' : 'closed');
   const chatRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
   const chatResize = usePanelResize({
@@ -418,9 +459,9 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   });
   const investigationCompleted = () => {
     void queryClient.invalidateQueries({ queryKey: ['station-timeline', stationUuid] });
-    void queryClient.invalidateQueries({ queryKey: ['session-conclusions'] });
+    refresh();
     void globalAui.threads().reload();
-    reloadInspection();
+
   };
 
   const directoryQuery = useQuery({ queryKey: ['stations'], queryFn: ({ signal }) => client.listStations(signal) });
@@ -434,30 +475,26 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const siblingIndex = siblingOrder.findIndex((station) => station.station_uuid === stationUuid);
   const prevSibling = siblingIndex > 0 ? siblingOrder[siblingIndex - 1] : undefined;
   const nextSibling = siblingIndex >= 0 && siblingIndex < siblingOrder.length - 1 ? siblingOrder[siblingIndex + 1] : undefined;
-  const groupPeers = directory.filter((station) => (
-    self !== undefined && station.group_name === self.group_name && station.station_uuid !== stationUuid
-    && Boolean(station.station_type?.startsWith('移动站'))
-  ));
+  const candidates = directory.filter((station) =>
+    station.station_uuid !== stationUuid && station.station_type?.startsWith('移动站'));
   const peerQueries = useQueries({
-    queries: groupPeers.map((peer) => ({
-      queryKey: ['station-timeline', peer.station_uuid, timeWindow],
-      queryFn: ({ signal }: { signal: AbortSignal }) => client.getStationTimeline(peer.station_uuid, timeWindow, signal),
-      enabled: showPeers,
-      staleTime: 5 * 60 * 1000,
+    queries: selected.map((id) => ({
+      queryKey: ['station-timeline', id, timeWindow],
+      queryFn: ({ signal }: { signal: AbortSignal }) => client.getStationTimeline(id, timeWindow, signal),
+      retry: retryStationRequest,
     })),
   });
-  const isPeersLoading = showPeers && peerQueries.some((query) => query.isFetching && !query.data);
-  const peerDataKey = peerQueries.map((query) => query.dataUpdatedAt).join();
-  const peerSeries = useMemo(() => {
-    const data = timelineQuery.data?.series;
-    if (!showPeers || !data) {
-      return [];
-    }
-    const loaded = peerQueries.flatMap((query) => (
-      query.data?.series ? [{ name: query.data.station_name, series: [query.data.series] }] : []
-    ));
-    return peerSeriesFor(data, loaded);
-  }, [showPeers, timelineQuery.data, peerDataKey]);
+  const isPeersLoading = peerQueries.some((query) => query.isPending);
+  const unavailable = selected.filter((_, index) => {
+    const result = peerQueries[index]!;
+    return result.isError || (!result.isPending && !result.data?.series);
+  });
+  const peerDataKey = peerQueries.map((query, index) => selected[index] + ':' + query.dataUpdatedAt + query.status).join();
+  const comparison = useMemo(() => {
+    const data = timeline?.series;
+    if (!data || isSwitchingWindow || selected.length === 0 || isPeersLoading || unavailable.length) return;
+    return compareStations([data, ...peerQueries.map((query) => query.data!.series!)], metric);
+  }, [timeline, isSwitchingWindow, selected, isPeersLoading, peerDataKey, metric]);
 
   const inspection = latest?.stations.find((station) => station.station_uuid === stationUuid);
   const dateOf = (time: string) => chartClock(chartMillis(time)).slice(0, 10);
@@ -595,12 +632,21 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
                 onClick={() => setIsEditingRange((editing) => !editing)}
               >自定义</Button>
             </div>
-            {groupPeers.length > 0 && (
-              <Toggle size="sm" variant="outline" pressed={showPeers} onPressedChange={setShowPeers} className="gap-1.5">
-                {isPeersLoading && <Loader2Icon className="size-3.5 animate-spin" aria-hidden />}
-                同组对比
-              </Toggle>
+            {self && candidates.length > 0 && (
+              <ComparePicker station={self} options={candidates} selected={selected} onChange={setSelected} />
             )}
+            {selected.length > 0 && (
+              <select aria-label="对比指标" value={metric} className="h-8 rounded-lg border bg-background px-2 text-sm"
+                onChange={(event) => setMetric(event.target.value as ComparisonMetric)}>
+                <option value="horizontal">水平净位移</option>
+                <option value="n">北向变化</option>
+                <option value="e">东向变化</option>
+                <option value="u">垂直变化</option>
+                <option value="fixed">累计水平偏移</option>
+              </select>
+            )}
+            {isPeersLoading && <Loader2Icon className="size-4 animate-spin" aria-label="加载对比测点" />}
+            {selected.length > 0 && <Button size="sm" variant="ghost" onClick={() => setSelected([])}>退出对比</Button>}
           </div>
         )}
         {hasDisplacementSeries && isEditingRange && (
@@ -613,7 +659,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
             onCancel={() => setIsEditingRange(false)}
           />
         )}
-        {viewedCurrentWindow && findings.some((finding) => !finding.time) && <FindingChips findings={findings.filter((finding) => !finding.time)} className="mt-3" />}
+        {viewedCurrentWindow && findings.some((finding) => !finding.time) && <FindingChips showAmount={false} findings={findings.filter((finding) => !finding.time)} className="mt-3" />}
         {viewedCurrentWindow && inspection && inspection.findings.length === 0 && inspection.reasons.length > 0 && (
           <p className="text-muted-foreground mt-2 text-sm wrap-anywhere">{inspection.reasons[0]}</p>
         )}
@@ -665,7 +711,34 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
                   {lastObservation && <span>最后观测 {formatChartTime(chartMillis(lastObservation))}</span>}
                 </div>
               )}
-              <WindowMetrics data={timeline.series} />
+              {unavailable.length > 0 && (
+                <p role="alert" className="text-sm text-destructive">
+                  {unavailable.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 未能载入，当前仅显示本站。
+                  <Button size="sm" variant="link" onClick={() => {
+                    for (const query of peerQueries) {
+                      if (query.isError) void query.refetch();
+                    }
+                  }}>重试</Button>
+                </p>
+              )}
+              {comparison && !comparison.lines.length && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {comparison.times.length < 2 ? '共同有效观测不足两个时刻' : '缺少固定参考坐标'}，当前仅显示本站。
+                </p>
+              )}
+              {comparison?.lines.length ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">共同观测 {comparison.times.length} 次 · {comparison.times[0]} 至 {comparison.times.at(-1)}</p>
+                  <dl className="flex flex-wrap gap-x-8 gap-y-2">
+                    {comparison.lines.map((line) => (
+                      <div key={line.id}>
+                        <dt className="text-sm text-muted-foreground">{line.name}</dt>
+                        <dd className="text-xl font-medium tabular-nums">{line.values.at(-1)!.toFixed(1)} <span className="text-sm text-muted-foreground">mm</span></dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : <WindowMetrics data={timeline.series} />}
               <DisplacementChart
                 stationName={timeline.station_name}
                 data={timeline.series}
@@ -673,7 +746,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
                 rainEvents={rainfall?.events}
                 rainfallDaily={rainfall?.daily}
                 rainThresholdMm={rainfall?.threshold_mm}
-                peers={peerSeries}
+                comparison={comparison}
                 findings={findings}
                 onAsk={showChat}
                 disabled={!conversationReady || isSwitchingWindow}
@@ -716,10 +789,11 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
           </Collapsible>
         )}
 
-        {timeline && (
+        {records.isError && <Button variant="ghost" onClick={() => void records.refetch()}>重新载入调查记录</Button>}
+        {records.data && (
           <div className="mt-9">
             <h2 className="mb-2 text-sm font-medium">调查记录</h2>
-            <StationRecords records={timeline.records} anchorId={recordAnchor} onOpened={(anchorId) => {
+            <StationRecords records={records.data.filter((record) => !pendingIds.has(record.session_id))} anchorId={recordAnchor} onOpened={(anchorId) => {
               setRecordAnchor(anchorId);
               showChat();
             }} />
@@ -735,7 +809,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
         autoFocus={false}
         resultAnchor={recordAnchor}
         placeholder={stationName ? `问问 ${stationName}…` : undefined}
-        welcome={stationName ? <StationAsk stationName={stationName} inspection={inspection} /> : null}
+        welcome={series?.points.length ? <StationAsk comparing={Boolean(comparison?.lines.length)} /> : null}
       />
     </aside>
   );
@@ -745,6 +819,8 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   }
   return (
     <StationConversation stationUuid={stationUuid} stationName={stationName} onComplete={investigationCompleted} active={active} onRunningChange={onRunningChange}>
+        <StationWindowContext data={series} comparison={comparison}
+          enabled={!recordAnchor && !isSwitchingWindow && !isPeersLoading && (isSideBySide ? chatMode !== 'closed' : panel === 'chat')} />
         <div className="flex h-full min-h-0 flex-col">
           {!isSideBySide && <div className="flex shrink-0 items-center gap-1 border-b px-3 py-1.5">
             <Button type="button" variant="ghost" size="icon" aria-label="返回" onClick={returnFromStation}><ArrowLeftIcon className="size-4" /></Button>

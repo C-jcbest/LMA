@@ -72,6 +72,33 @@ def _candidate_events(moments, mm, adjacent):
     return events
 
 
+def _event_summary(events: list[dict], cadence_hours: float) -> dict:
+    """对全部候选跳变做客观数值汇总，不作平台定性；避免截取前几条时遮蔽整体分布。"""
+    def _above_noise(event: dict, field: str) -> bool:
+        value = event.get(field)
+        if value is None:
+            return False
+        noise = event.get("noise_mm") or 0.0
+        return abs(value) >= max(3.0 * noise, 1.0)
+
+    shifted_holds = [event.get("held_hours") or 0.0 for event in events if _above_noise(event, "level_shift_mm")]
+    summary: dict = {
+        "total": len(events),
+        "zero_hold_count": sum(1 for event in events if (event.get("held_hours") or 0) == 0),
+        "max_shifted_held_hours": round(max(shifted_holds, default=0.0), 3),
+        "max_abs_step_mm": round(max(abs(event["step_mm"]) for event in events), 3),
+        "nonzero_tail_shift_count": sum(1 for event in events if _above_noise(event, "tail_shift_mm")),
+    }
+    tail_shifts = [abs(event["tail_shift_mm"]) for event in events if event.get("tail_shift_mm") is not None]
+    if tail_shifts:
+        summary["max_abs_tail_shift_mm"] = round(max(tail_shifts), 3)
+    if cadence_hours < 24 and len(events) >= 3:
+        hour_counts = Counter(str(event["time"])[11:16] for event in events if len(str(event.get("time", ""))) >= 16)
+        if hour_counts:
+            summary["hour_counts"] = dict(hour_counts.most_common(6))
+    return summary
+
+
 def axis_features(times, values, base=None, cadence_hours=1.0):
     counts = Counter(times)
     valid = []
@@ -124,9 +151,12 @@ def axis_features(times, values, base=None, cadence_hours=1.0):
         result['max_step_time'] = moments[index + 1].strftime(TIME_FORMAT)
     events = _candidate_events(moments, mm, adjacent)
     result['event_count'] = len(events)
-    result['events'] = events[:20]
     if events:
-        primary = max(events, key=lambda event: abs(event['step_mm']))
+        result['event_summary'] = _event_summary(events, cadence_hours)
+        # 先在全部跳变上汇总，明细按幅度保留，再恢复时间顺序。
+        strongest = sorted(events, key=lambda event: abs(event["step_mm"]), reverse=True)[:20]
+        result["events"] = sorted(strongest, key=lambda event: event["time"])
+        primary = strongest[0]
         result['level_shift_mm'] = primary['level_shift_mm']
     return result
 

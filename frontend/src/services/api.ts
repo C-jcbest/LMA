@@ -10,6 +10,7 @@ export interface Session {
   id: string;
   name: string;
   archived: boolean;
+  conclusions?: SessionConclusion[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -82,6 +83,7 @@ export interface StationRecord {
   anchor_id: string;
   session_id: string;
   session_name: string;
+  questions: { anchor_id: string; question: string }[];
   status: string | null;
   reason: string;
   created_at: string;
@@ -92,7 +94,6 @@ export interface StationTimeline {
   station_name: string;
   group_name: string;
   series: GnssArtifactData | null;
-  records: StationRecord[];
 }
 
 export interface StationRainfall {
@@ -104,7 +105,7 @@ export interface StationRainfall {
 }
 
 export interface SessionConclusion {
-  session_id: string;
+  station_uuid: string;
   station_name: string;
   status: string;
 }
@@ -206,10 +207,13 @@ export class LmaClient {
     return response.json();
   }
 
-  async listSessions(params: { limit: number; offset: number; stationUuid?: string; search?: string }, signal?: AbortSignal): Promise<Session[]> {
+  async listSessions(params: { limit: number; offset: number; stationUuid?: string; search?: string; status?: string }, signal?: AbortSignal): Promise<Session[]> {
     const query = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
     if (params.stationUuid) {
       query.set('station_uuid', params.stationUuid);
+    }
+    if (params.status && params.status !== 'all') {
+      query.set('status', params.status);
     }
     if (params.search) {
       query.set('search', params.search);
@@ -230,7 +234,7 @@ export class LmaClient {
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await this.request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive: true });
   }
 
   async getState(id: string, signal?: AbortSignal): Promise<SessionState> {
@@ -288,8 +292,8 @@ export class LmaClient {
     return (await this.request('/stations', { signal })).json();
   }
 
-  async listSessionConclusions(signal?: AbortSignal): Promise<SessionConclusion[]> {
-    return (await this.request('/sessions/conclusions', { signal })).json();
+  async getStationRecords(stationUuid: string, signal?: AbortSignal): Promise<StationRecord[]> {
+    return (await this.request('/stations/' + encodeURIComponent(stationUuid) + '/records', { signal })).json();
   }
 
   async cancelRun(id: string): Promise<void> {

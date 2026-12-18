@@ -143,7 +143,15 @@ async def compute(
     datasets = {}
     described_inputs = []
     for identifier in dict.fromkeys(inputs):
-        payload, summary = _dataset(identifier, messages.get(identifier))
+        if identifier not in messages:
+            available = [
+                f"{key} ({message.artifact['kind']})" for key, message in messages.items()
+                if message.artifact.get("status") == "success"
+                and message.artifact.get("kind") in {"gnss_series", "weather", "station_list", "site_environment", "computation"}
+            ]
+            choices = "、".join(available[-20:]) or "无"
+            raise ToolInputError(f"依据 {identifier} 不在本会话中。最近可计算的依据编号和类型为 {choices}")
+        payload, summary = _dataset(identifier, messages[identifier])
         datasets[identifier] = payload
         described_inputs.append({"evidence_id": identifier, "description": summary})
 

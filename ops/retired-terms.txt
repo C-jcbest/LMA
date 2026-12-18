@@ -55,3 +55,8 @@ html2canvas-pro  # 移除报告逐页截图
 jspdf  # 调查和巡检使用原生文本与矢量图排版
 quick_mode  # 统一使用服务端的模型设置
 quickMode  # 移除输入框模式切换
+SkillRoutingMiddleware  # 领域规则合入静态提示词
+active_skills  # 不改写历史问题
+/sessions/conclusions  # 结论随调查分页返回
+RecordSearchResults  # 普通与搜索结果共享列表
+SessionConclusionsProvider  # 会话目录与操作统一维护

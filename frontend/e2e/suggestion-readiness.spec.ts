@@ -3,7 +3,6 @@ import { expect, test } from '@playwright/test';
 test('推荐请求被阻塞时可输入，迟到结果不覆盖草稿或自动发送', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: [] }));
-  await page.route('**/api/sessions/conclusions', (route) => route.fulfill({ json: [] }));
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   let runs = 0;

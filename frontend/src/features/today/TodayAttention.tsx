@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type FC } from 'react';
 import { formatInspectionRecency, isInspectionFromToday } from './inspection-date';
-import { ArrowRightIcon, RefreshCwIcon, SlidersHorizontalIcon, SquareIcon } from 'lucide-react';
+import { ArrowRightIcon, RefreshCwIcon, SquareIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { useNavigation } from '@/app/navigation';
@@ -13,7 +13,6 @@ import { FindingChips } from '@/features/inspection/findings';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
 import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
-import { TrendLine } from '@/features/monitoring/TrendLine';
 import { cn } from 'cn';
 import type { InspectionStation, LatestInspection } from '@/services/api';
 
@@ -55,7 +54,7 @@ function investigationProgress(station: InspectionStation, inspectionFinishedAt:
 }
 
 const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: string | undefined; highlightChange: boolean; index: number }> = ({ station, inspectionFinishedAt, highlightChange, index }) => {
-  const { openStation } = useNavigation();
+  const { openStation, startConversation } = useNavigation();
   const change = largestChange(station);
   const isScreeningChanged = station.previous_screening !== station.screening;
   const isNew = station.previous_screening !== null && isScreeningChanged;
@@ -88,7 +87,7 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             {isNew && <span className="text-status-attention shrink-0 text-xs font-medium">新出现</span>}
           </span>
           <span className="attention-findings mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ps-4.5">
-            <FindingChips findings={station.findings} limit={1} qualityLimit={1} showAmount />
+            <FindingChips findings={station.findings} showAmount={false} limit={1} qualityLimit={1} />
             {station.rechecked_at && (
               <time dateTime={station.rechecked_at} className="text-xs text-muted-foreground">
                 {new Date(station.rechecked_at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} 复查
@@ -101,10 +100,6 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             )}
           </span>
         </span>
-        <span className="today-row-trend">
-          {station.trend.length > 0 && <span className="today-trend-label">90 天水平变化</span>}
-          <TrendLine values={station.trend} emphasized />
-        </span>
         {!change && <span className="today-row-change text-muted-foreground" aria-label="净变化未知">—</span>}
         {change && (
           <span className="today-row-change text-base font-medium tabular-nums">
@@ -115,6 +110,15 @@ const AttentionRow: FC<{ station: InspectionStation; inspectionFinishedAt: strin
             <span className="ms-1 text-xs font-normal text-muted-foreground">mm</span>
           </span>
         )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="relative justify-self-end rounded-full"
+          aria-label={'发起调查 ' + station.station_name}
+          onClick={() => startConversation('调查 ' + station.station_name + ' 的近期变化')}
+        >
+          调查<ArrowRightIcon className="size-3.5" aria-hidden />
+        </Button>
       </div>
     </motion.li>
   );
@@ -153,20 +157,21 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
   const stations = latest?.stations ?? [];
   const hasResults = stations.length > 0;
   const isRunning = latest?.running != null;
-  const needsLook = stations.filter((station) => station.screening === '建议调查');
+  const reviewed = (station: InspectionStation) =>
+    Boolean(investigationProgress(station, station.rechecked_at ?? latest?.inspection?.finished_at)?.isAfterInspection);
+  const needsLook = stations.filter((station) => station.screening === '建议调查')
+    .sort((a, b) => Number(reviewed(a)) - Number(reviewed(b)));
   const quietCount = stations.filter((station) => station.screening === '未见明显变化').length;
   const unavailableCount = stations.length - needsLook.length - quietCount;
   const unscreenedCount = directoryQuery.data && hasResults ? Math.max(0, directoryQuery.data.length - stations.length) : 0;
-  const investigatedCount = needsLook
-    .filter((station) => investigationProgress(station, station.rechecked_at ?? latest?.inspection?.finished_at)?.isAfterInspection)
-    .length;
+  const investigatedCount = needsLook.filter(reviewed).length;
 
-  let startLabel = hasResults ? '重新巡检' : '开始巡检';
+  let startLabel = '巡检';
   if (latest?.running) {
     startLabel = `巡检中 ${latest.running.completed_stations}/${latest.running.total_stations}`;
   }
 
-  let headline = <>今天要查哪个测点？</>;
+  let headline = <>今日巡检</>;
   if (hasResults && needsLook.length > 0) {
     headline = (
       <>
@@ -184,26 +189,26 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
     <section aria-label="今日" className="aui-thread-welcome-root today mb-8">
       {historical && latest?.inspection && (
         <time dateTime={latest.inspection.finished_at} className="mb-2 block text-sm font-medium text-muted-foreground tabular-nums">
-          上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
+          {formatInspectionRecency(latest.inspection.finished_at, now)}
         </time>
       )}
       <h1 className="text-2xl tracking-tight leading-snug font-semibold text-balance sm:text-3xl">{headline}</h1>
       <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-muted-foreground">
         {!historical && latest?.inspection && (
-          <time dateTime={latest.inspection.finished_at} className="w-full tabular-nums sm:w-auto">
-            上次巡检 {formatInspectionRecency(latest.inspection.finished_at, now)}
+          <time dateTime={latest.inspection.finished_at} className="tabular-nums">
+            {formatInspectionRecency(latest.inspection.finished_at, now)}
           </time>
         )}
         {needsLook.length > 0 && investigatedCount > 0 && (
           <span className="tabular-nums">已调查 {investigatedCount}/{needsLook.length}</span>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 sm:ms-auto">
+        <div className="flex flex-wrap items-center gap-1.5 ms-auto">
           <Button
             type="button"
             variant="default"
             size="sm"
             disabled={isRunning || isStarting || isLoading}
-            onClick={start}
+            onClick={onOpenScopedInspection ?? start}
             className="min-h-9 rounded-full px-4"
           >
             <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting) && 'animate-spin')} aria-hidden />
@@ -220,18 +225,6 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
             >
               <SquareIcon className="size-3 fill-current" aria-hidden />
               {isCancelling ? '正在停止…' : '停止'}
-            </Button>
-          )}
-          {onOpenScopedInspection && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenScopedInspection}
-              className="min-h-9 rounded-full px-3.5 text-foreground"
-            >
-              <SlidersHorizontalIcon className="size-3.5" aria-hidden />
-              按范围巡检
             </Button>
           )}
         </div>
@@ -272,11 +265,11 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
       )}
 
       {needsLook.length > 0 && (
-        <ul aria-label="建议调查的测点" className="mt-7 divide-y border-b">
+        <ul aria-label="建议调查的测点" className="mt-4 divide-y border-b sm:mt-7">
           <li aria-hidden className="today-row today-columns text-xs text-muted-foreground">
             <span className="ps-4.5">测点与线索</span>
-            <span className="text-center">90 天水平变化</span>
             <span className="text-end">90 天最大净变化</span>
+            <span aria-hidden />
           </li>
           {needsLook.map((station, index) => (
             <AttentionRow key={station.station_uuid} station={station} inspectionFinishedAt={latest?.inspection?.finished_at} highlightChange={isInspectionFinishedWhileOpen} index={index} />

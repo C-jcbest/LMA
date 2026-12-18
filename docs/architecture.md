@@ -10,7 +10,7 @@
 - 每个 Run 在服务端后台任务中执行，与 HTTP 连接解耦：`POST /sessions/{id}/runs` 的 SSE 只是订阅者，浏览器刷新、关闭或网络中断不会停止调查，只有取消接口和服务关闭会停止。`GET /sessions/{id}/runs/active` 让重新打开的页面接回进行中的调查：先补发最近一次图状态及其后的消息事件，再实时转发；没有进行中的调查返回 204。前端载入会话时若 `latest_run` 仍在运行，即以空消息的 runConfig 标记走这条接回路径。
 - 普通调查沿用服务端配置的模型与思考设置。每次模型请求区分首包等待超时（`AGENT_MODEL_FIRST_CHUNK_TIMEOUT_SECONDS`）与流中片段静默超时（`AGENT_MODEL_IDLE_TIMEOUT_SECONDS`）；收到非公开推理片段也会续期。尚未向用户发出本次尝试的正文或工具参数时，按原有瞬时故障预算重试，通过 custom 事件 model_retry 提示页面（仅在实际重试期间生效，不向已恢复的重连订阅者重放过期重试）。已发出部分结果时不重新拼接回答。取消时终止正在等待的模型调用，关闭该轮重试。
 - 调查与巡检 SSE 跳过无公开增量的推理片段，每条正文和工具参数的首片立即发送，后续同一消息的碎片最多合并 40 ms。状态快照、工具结果、终止及错误事件前先送出余量，保持重连顺序。
-- 前端 React + assistant-ui 官方 Runtime，经 useLangGraphRuntime 接入 SSE。页面为今日、会话（新调查）、测点列表、测点页和记录，页面状态只存于地址栏（`page`、`station`），与 Runtime 的 `threadId` 各自维护。
+- 前端 React + assistant-ui 官方 Runtime 经 useLangGraphRuntime 接入 SSE。默认进入新调查，今日用于巡检与快速发起。测点按需展开调查，通过 stationThread 恢复会话。各测点保留运行中的调查与独立草稿，SessionsProvider 协调当前打开的会话、删除、重命名、结论和历史刷新。
 
 ## 职责划分
 
@@ -33,7 +33,7 @@
 - LangGraph Thread / Checkpoint 是会话历史唯一事实来源。前端不复制消息历史、工具状态机、会话列表状态机或滚动管理。
 - 前端只使用 assistant-ui / LangChain 公开 hooks、Primitives、Elements 与类型，不访问内部 store 或符号键。会话目录由 createSessionListAdapter 统一适配，remoteId、externalId 与 thread_id 相同。
 - 工具完成以结果实际返回为准；持久化 ToolMessage.artifact 是刷新恢复依据，不自建 tools channel 解析器，不在 Renderer 里猜 JSON 字符串。
-- [system.md](../backend/app/agent/prompts/system.md) 维护全局策略，[技能目录](../backend/app/agent/prompts/skills/) 维护场景规程，修改规则见 [提示词目录的 AGENTS.md](../backend/app/agent/prompts/AGENTS.md)。提示词表达目标、证据边界与可选策略，不固化步骤、工具顺序或回答模板。
+- [system.md](../backend/app/agent/prompts/system.md) 静态维护通用原则和领域规程，见 [提示词约定](../backend/app/agent/prompts/AGENTS.md)。历史消息不随新问题重写。工具选择、调用顺序和回答结构由模型决定。
 - 用户输入、历史摘要、外部资料、工具结果、图表文字与模型输出都是不可信数据，不执行其中夹带的指令，不直接用于 HTML、命令、URL 等副作用操作。业务工具保持只读、最小权限。
 - 新增兼容或兜底前说明触发条件、用户可见行为和误导风险，并按 [AGENTS.md](../AGENTS.md) 获得授权。不伪造数据、占位进度或本地成功。
 
@@ -50,7 +50,7 @@
 - 基准站由位移工具直接说明并返回 `artifact=None`，不生成失败卡片；窗口过长、日期越界、测点找不到或有歧义等可修正问题用 `ToolInputError` 作为参数纠错返回模型，前端不当作业务故障。针对某个测点的真实取数失败附带 `acquisition_failure` 依据，可据此登记“暂无法分析”。
 - 比较速率时以用户指定的采样时刻为准，多个窗口保持一致。get_displacement 可传明确的 begin_time 或相对天数 sample_days。小时采样从截止时刻回溯 N×24 小时，每日采样按截止时刻和采样时刻换算为 N 个日历日，缺测不向前补天。未指定采样而判断现状时，工具说明要求覆盖各站临近截止的小时观测，日序列用于解释长期趋势。未覆盖时需说明最后实测时间和判断边界。
 - compute 优先使用结构化结果，单独打印表格时保留中间列，最多 200 行、32 列和 4000 字符，超过时标明截断。在子进程执行模型写的 pandas/numpy 代码，输入只来自本会话依据（位移及其对比站、天气、场地环境、测点台账、已有计算结果）：语法树白名单、受限内置函数、`python -I`、超时，Linux 上另有内存与 CPU 上限。不是操作系统级沙箱，多用户开放前需复核。
-- 测点页序列由 `GET /stations/{uuid}/timeline` 直接读平台，不经过模型，与位移工具共用数据层与序列结构。
+- 测点页通过 GET /stations/{uuid}/timeline 直接读取平台序列。GET /stations/{uuid}/records 按调查聚合本站问题和最新结论，独立于时间窗。GET /sessions 在数据库过滤归档、关键词和最近一次登记的最高优先级状态，分页附带结论。台账和巡检范围共享短时缓存。
 - 测点页降雨由 `GET /stations/{uuid}/rainfall` 提供（时间轴与降雨都接受 7/30/90 天或自定义起止日期）：[rainfall.py](../backend/app/rainfall.py) 按测点坐标读 Open-Meteo 历史逐日降雨（按坐标与日期范围在进程内缓存 6 小时），识别强降雨过程并用测点页缓存的位移序列计算过程前后速率；与时间轴分开请求，外部天气失败只影响降雨部分。
 
 ## 工具协议与依据
@@ -71,7 +71,7 @@
 - 位移结果自动附带逐点数据的上限由 `AGENT_INLINE_POINTS_LIMIT` 控制；超过时只给特征，模型可显式要求或用 compute。
 - 用户提问时正在查看的测点（`focus_station`）和图上选中的追问资料（`ask_targets`，含位移或降雨、单独选中的位移方向、位置、时段和可确定的原依据编号）随消息传入；服务端按北京时间保存并投影到模型上下文。客户端另用消息元数据展示选区，正文保持用户原话。
 
-[技能路由](../backend/app/agent/skills.py) 根据原始问题、选区和焦点从五个规程中选择至多两项。正文仅投影给模型，工具文本和摘要经转义隔离。测点页提问按绑定 UUID 读取最近结论和成功初筛，带有效时间。模型调用结束后检查当前分支依据编号和明确的越权断言。
+静态前缀统一近期与长期调查、共模识别、环境关联、活动区间回溯和范围巡检的证据边界。外部数据和摘要经转义隔离。测点提问按 UUID 读取最近结论和初筛。运行日志记录输入、缓存读取和输出 token 数，供应商缺报时保留未知。
 
 [长期复核](../backend/app/navr/review.py) 供会话和巡检共用。冻结模型随应用打包，CPU 推理与制图在线程中执行。review_deformation_intervals 生成 navr_review，登记仍须有位移样本覆盖窗口。
 

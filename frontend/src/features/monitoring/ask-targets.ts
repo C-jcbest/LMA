@@ -10,7 +10,7 @@ export type DisplacementAxis = 'n' | 'e' | 'u';
 export interface AskTarget {
   stationUuid?: string;
   kind?: AskKind;
-  axis?: DisplacementAxis;
+  axis?: DisplacementAxis | 'horizontal' | 'fixed';
   evidenceId?: string;
   stationName: string;
   start: number;
@@ -20,7 +20,7 @@ export interface AskTarget {
 export interface AskTargetRecord {
   station_uuid?: string;
   kind?: AskKind;
-  axis?: DisplacementAxis;
+  axis?: DisplacementAxis | 'horizontal' | 'fixed';
   evidence_id?: string;
   station_name: string;
   start: string;
@@ -69,7 +69,7 @@ const isSameTarget = (a: AskTarget, b: AskTarget) =>
   a.stationUuid === b.stationUuid && a.stationName === b.stationName && a.kind === b.kind && a.axis === b.axis
   && a.evidenceId === b.evidenceId && a.start === b.start && a.end === b.end;
 
-const setAskTargets = (aui: Aui, targets: AskTarget[]) => {
+export const setAskTargets = (aui: Aui, targets: AskTarget[]) => {
   const runConfig = aui.composer().getState().runConfig;
   aui.composer().setRunConfig({ ...runConfig, custom: { ...runConfig.custom, [RUN_CONFIG_KEY]: targets } });
 };
@@ -117,7 +117,7 @@ export const askTargetLabel = (target: AskTarget) => {
   if (target.kind === 'rainfall') {
     return date + '降雨 · ' + target.stationName;
   }
-  const direction = target.axis ? { n: '北向', e: '东向', u: '垂直' }[target.axis] : '';
+  const direction = target.axis ? { n: '北向', e: '东向', u: '垂直', horizontal: '水平净', fixed: '累计水平' }[target.axis] : '';
   return target.stationName + ' · ' + date + direction + (target.kind === 'displacement' ? '位移' : '');
 };
 

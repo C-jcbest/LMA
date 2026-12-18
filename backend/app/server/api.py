@@ -95,7 +95,7 @@ class AskTarget(ApiInput):
     """用户在图表上选中、要追问的测点时间段；作为结构化上下文随消息保存，不写进正文。"""
     station_uuid: UUID | None = None
     kind: Literal["displacement", "rainfall"] | None = None
-    axis: Literal["n", "e", "u"] | None = None
+    axis: Literal["n", "e", "u", "horizontal", "fixed"] | None = None
     evidence_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$")
     station_name: str = Field(min_length=1, max_length=100)
     start: AwareDatetime
@@ -174,6 +174,7 @@ class ActiveRun:
 
     model_stream: ModelStream = field(default_factory=ModelStream)
     _retrying: bool = False
+    _tokens: dict[str, int] = field(default_factory=dict)
     _started: float = field(default_factory=monotonic)
     _first_text_ms: int | None = None
     _first_tool_ms: int | None = None
@@ -193,6 +194,16 @@ class ActiveRun:
 
     def publish_message(self, message: BaseMessage, metadata: dict) -> None:
         self._received += 1
+        if isinstance(message, AIMessage) and message.usage_metadata:
+            usage = message.usage_metadata
+            counts = {
+                "input_tokens": usage.get("input_tokens"),
+                "output_tokens": usage.get("output_tokens"),
+                "cache_read_tokens": usage.get("input_token_details", {}).get("cache_read"),
+            }
+            for name, count in counts.items():
+                if isinstance(count, int):
+                    self._tokens[name] = self._tokens.get(name, 0) + count
         self._retrying = False
         node = metadata.get("langgraph_node")
         if not isinstance(message, AIMessageChunk):
@@ -292,9 +303,11 @@ class ActiveRun:
         self.subscribers.clear()
         stream_logger.info(
             "run_timing run_id=%s mode=%s status=%s total_ms=%d first_text_ms=%s first_tool_result_ms=%s "
-            "tool_errors=%d messages_received=%d messages_sent=%d model_retries=%d",
+            "tool_errors=%d messages_received=%d messages_sent=%d model_retries=%d "
+            "input_tokens=%s cache_read_tokens=%s output_tokens=%s",
             self.id, mode, status, self._elapsed_ms(), self._first_text_ms, self._first_tool_ms,
             self._tool_errors, self._received, self._sent, self.model_stream.retries,
+            self._tokens.get("input_tokens"), self._tokens.get("cache_read_tokens"), self._tokens.get("output_tokens"),
         )
 
 
@@ -531,12 +544,9 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         limit: int = Query(21, ge=1, le=100), offset: int = Query(0, ge=0),
         station_uuid: str | None = Query(None, min_length=1, max_length=200),
         search: str | None = Query(None, max_length=200),
+        status: Literal["none", "需人工复核", "持续关注", "数据待核查", "未见明显变化"] | None = None,
     ):
-        return await app.state.storage.list(limit, offset, station_uuid, search)
-
-    @app.get("/sessions/conclusions")
-    async def list_session_conclusions():
-        return await app.state.storage.session_conclusions()
+        return await app.state.storage.list(limit, offset, station_uuid, search, status)
 
     @app.post("/sessions", status_code=201)
     async def create_session(body: SessionCreate):
@@ -628,8 +638,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
     @app.get("/stations")
     async def station_directory():
         try:
-            async with platform_client_factory() as client:
-                stations = await client.get_stations()
+            async with monitoring_scope(_STATION_PAGE_CACHE, platform_client_factory) as data:
+                stations = await data.stations()
                 return [station_directory_entry(station) for station in stations]
         except (BeidouApiError, httpx.HTTPError):
             logger.warning("station directory request failed", exc_info=True)
@@ -640,6 +650,10 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             return timeline_window(days, begin, end)
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
+
+    @app.get("/stations/{station_uuid}/records")
+    async def station_records(station_uuid: str):
+        return await app.state.storage.station_records(station_uuid)
 
     @app.get("/stations/{station_uuid}/timeline")
     async def station_timeline(station_uuid: str, days: int | None = None, begin: date | None = None, end: date | None = None):
@@ -658,7 +672,6 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             "station_name": station.station_name,
             "group_name": station.group_name,
             "series": series,
-            "records": await app.state.storage.station_records(station.station_uuid),
         }
 
     @app.get("/stations/{station_uuid}/rainfall")
@@ -845,8 +858,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
     @app.get("/lab/scopes")
     async def lab_scopes():
         try:
-            async with platform_client_factory() as client:
-                stations = stations_in_scope(await client.get_stations(), {"kind": "all"})
+            async with monitoring_scope(_STATION_PAGE_CACHE, platform_client_factory) as data:
+                stations = stations_in_scope(await data.stations(), {"kind": "all"})
         except (BeidouApiError, httpx.HTTPError):
             logger.warning("lab scope request failed", exc_info=True)
             raise HTTPException(502, "测点列表尚未载入。") from None

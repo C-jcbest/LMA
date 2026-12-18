@@ -140,6 +140,14 @@ class NumericalTests(unittest.TestCase):
         self.assertEqual([round(value, 6) for value in spike['followup_shifts_mm']], [100, 0, 0, 0, 0])
         self.assertIsNone(axis_features(times, [100.0] * 25)['max_step_time'])
 
+    def test_largest_step_after_twenty_events_is_in_summary(self):
+        times = [(NOW + timedelta(hours=i)).strftime('%Y-%m-%d %H:%M:%S') for i in range(151)]
+        values = [.004 * ((i // 7) % 2) for i in range(145)] + [.08] * 6
+        feature = axis_features(times, values)
+        self.assertEqual(feature['event_summary']['total'], 21)
+        self.assertEqual(feature['event_summary']['max_abs_step_mm'], 80)
+        self.assertTrue(any(event['time'] == times[145] for event in feature['events']))
+
     def test_unknown_is_not_zero(self):
         result = axis_features([], [])
         self.assertIsNone(result['net_change_mm'])

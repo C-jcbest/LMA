@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTimelineOption,
+  compareStations,
   dailyRainfallWithin,
   displacementBasisLabel,
   displacementOf,
@@ -155,5 +156,23 @@ describe('测点时间轴数据', () => {
     expect(option.grid).toHaveLength(1);
     expect(option.series.map((item: { name: string }) => item.name)).toEqual(['缺测', '测试点 B', '测试点 A 水平']);
     expect(option.series[1].lineStyle.color).toBe('peer');
+  });
+});
+
+describe('测点对比', () => {
+  it('按所选方向取有效时刻交集，从同一时刻计算各站的坐标变化', () => {
+    const a = series({ station_uuid: 'a' });
+    const b = series({ station_uuid: 'b', station_name: 'B', points: [
+      { time: '2026-10-31 00:00:00', n: 5, e: 100, u: 2 },
+      { time: '2026-11-01 00:00:00', n: 10, e: 100, u: 2 },
+      { time: '2026-11-02 00:00:00', n: 10, e: 100, u: 2 },
+      { time: '2026-11-03 00:00:00', n: 10, e: 99.994, u: 2 },
+    ] });
+    const compared = compareStations([a, b], 'horizontal');
+    expect(compared.times).toEqual(['2026-11-01 00:00:00', '2026-11-03 00:00:00']);
+    expect(compared.lines.map((line) => line.values)).toEqual([[0, 5], [0, 6]]);
+    expect(compareStations([a, b], 'e').lines[1]?.values).toEqual([0, 0, -6]);
+    expect(compareStations([a, b], 'fixed').lines).toEqual([]);
+    expect(compareStations([a, { ...b, points: b.points.slice(0, 2) }], 'horizontal').lines).toEqual([]);
   });
 });

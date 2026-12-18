@@ -51,7 +51,6 @@ const messages = [
 
 async function openInvestigation(page: Page, width: number, history: readonly unknown[] = messages) {
   await page.route('**/api/stations', (route) => route.fulfill({ json: [] }));
-  await page.route('**/api/sessions/conclusions', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/inspections/latest', (route) => route.fulfill({ json: { running: null, latest_attempt: null, inspection: null, stations: [] } }));
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: [session] }));
   await page.route('**/api/sessions/station-inspector', (route) => route.fulfill({ json: session }));

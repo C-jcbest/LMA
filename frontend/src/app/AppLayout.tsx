@@ -17,7 +17,7 @@ import {
 } from '@/features/monitoring/StationInspectorContext';
 import { RecordsPage } from '@/features/records/RecordsPage';
 import { CommandPalette } from '@/features/navigation/CommandPalette';
-import { SessionConclusionsProvider } from '@/features/records/SessionConclusions';
+import { SessionsProvider } from '@/features/records/Sessions';
 import { SettingsMenu, type SettingsMenuActions } from '@/features/settings/SettingsMenu';
 import { StationPage } from '@/features/stations/StationPage';
 import { StationsPage } from '@/features/stations/StationsPage';
@@ -88,7 +88,7 @@ function usePageEntries(): PageEntry[] {
   const isNewConversation = useAuiState((state) => state.thread.messages.length === 0);
   const attentionCount = latest?.stations.filter((station) => station.screening === '建议调查').length;
   return [
-    { icon: PlusIcon, label: '新调查', isCurrent: page === 'conversation' && isNewConversation, open: startConversation },
+    { icon: PlusIcon, label: '新调查', isCurrent: page === 'conversation' && isNewConversation, open: () => startConversation() },
     { icon: SunIcon, label: '今日', isCurrent: page === 'home' || page === 'lab', badge: attentionCount, open: goHome },
     { icon: ActivityIcon, label: '测点', isCurrent: page === 'stations' || page === 'station', open: goStations },
     { icon: ListIcon, label: '记录', isCurrent: page === 'records', open: goRecords },
@@ -232,9 +232,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
       <ThemeProvider>
         <NavigationProvider>
           <InspectionProvider>
-            <SessionConclusionsProvider>
+            <SessionsProvider>
               <AppLayoutShell onOpenSettings={onOpenSettings} onLogout={onLogout} />
-            </SessionConclusionsProvider>
+            </SessionsProvider>
           </InspectionProvider>
         </NavigationProvider>
       </ThemeProvider>
@@ -280,7 +280,6 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
   });
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isCommandOpen, setIsCommandOpen] = useState(false);
-  const [homeDraft, setHomeDraft] = useState('');
   const [runningStations, setRunningStations] = useState<ReadonlySet<string>>(new Set());
   const visibleStation = page === 'station' ? stationUuid : null;
   const mountedStations = new Set(runningStations);
@@ -442,7 +441,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
         )}
         <ThreadListLoadError />
         <div className="view-transition-page min-h-0 flex-1 overflow-hidden">
-          {(page === 'home' || page === 'lab') && <TodayPage draft={homeDraft} onDraftChange={setHomeDraft} initialScopedOpen={page === 'lab'} />}
+          {(page === 'home' || page === 'lab') && <TodayPage initialScopedOpen={page === 'lab'} />}
           {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
           <div className="h-full" hidden={page !== 'stations'}><StationsPage active={page === 'stations'} /></div>
           {(visitedRecords || page === 'records') && (

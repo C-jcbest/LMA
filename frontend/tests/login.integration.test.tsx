@@ -18,7 +18,6 @@ describe('访问保护', () => {
       listStations: vi.fn().mockResolvedValue([]),
       getLatestInspection: vi.fn().mockResolvedValue({ running: null, latest_attempt: null, inspection: null, stations: [] }),
       listSessions: vi.fn().mockResolvedValue([]),
-      listSessionConclusions: vi.fn().mockResolvedValue([]),
       getState: vi.fn().mockResolvedValue({ values: { messages: [] }, latest_run: null }),
     };
     vi.spyOn(api, 'createLmaClient').mockReturnValue(mockClient);

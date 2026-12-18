@@ -245,8 +245,7 @@ def _main_displacement_axis(points: list[dict]) -> str | None:
 
 def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | None:
     """按自然月汇总雨量与主方向/水平位移净变化，只给客观分段数值。"""
-    axis = _main_displacement_axis(points)
-    if not axis or not days:
+    if not days:
         return None
     rain_by_month: dict[str, list[float]] = {}
     days_by_month: dict[str, int] = {}
@@ -256,17 +255,22 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
         valid_dates.add(date_str)
         month = date_str[:7]
         days_by_month[month] = days_by_month.get(month, 0) + 1
-        if isinstance(day["value"], (int, float)):
+        if type(day["value"]) in (int, float) and math.isfinite(day["value"]):
             rain_by_month.setdefault(month, []).append(float(day["value"]))
+    window_points = sorted(
+        (point for point in points if str(point.get("time", ""))[:10] in valid_dates),
+        key=lambda point: point["time"],
+    )
+    axis = _main_displacement_axis(window_points)
+    if not axis:
+        return None
     points_by_month: dict[str, list[dict]] = {}
-    for point in points:
-        stamp = str(point.get("time", ""))
-        if stamp[:10] in valid_dates:
-            points_by_month.setdefault(stamp[:7], []).append(point)
+    for point in window_points:
+        points_by_month.setdefault(point["time"][:7], []).append(point)
     months = []
     for month in sorted(days_by_month):
         rain_values = rain_by_month.get(month, [])
-        month_points = sorted(points_by_month.get(month, []), key=lambda item: item["time"])
+        month_points = points_by_month.get(month, [])
         axis_vals = [float(p[axis]) for p in month_points if isinstance(p.get(axis), (int, float)) and math.isfinite(p[axis])]
         ne_vals = [
             (float(p["n"]), float(p["e"]))
@@ -277,8 +281,9 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
         row: dict = {
             "month": month,
             "days": days_by_month[month],
-            "rain_mm": round(sum(rain_values), 1),
-            "rainy_days": sum(1 for v in rain_values if v >= 0.1),
+            "rain_valid_days": len(rain_values),
+            "rain_mm": round(sum(rain_values), 1) if rain_values else None,
+            "rainy_days": sum(1 for v in rain_values if v >= 0.1) if rain_values else None,
             "disp_samples": len(axis_vals),
         }
         if len(axis_vals) >= 2:

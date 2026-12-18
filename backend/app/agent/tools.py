@@ -1,7 +1,6 @@
 """测点与位移工具：按问题取数，返回模型可直接使用的特征；逐点数据按需提供。"""
 
 import asyncio
-from collections import Counter
 from datetime import datetime, timedelta
 
 from langchain_core.tools import tool
@@ -207,35 +206,6 @@ def _model_event(event: dict) -> dict:
     return compact
 
 
-def _event_summary(events: list[dict], *, total_count: int, cadence_hours: float | None) -> dict:
-    """对全部候选跳变做客观数值汇总，不作平台定性；避免截取前几条时遮蔽整体分布。"""
-    def _above_noise(event: dict, field: str) -> bool:
-        value = event.get(field)
-        if value is None:
-            return False
-        noise = event.get("noise_mm") or 0.0
-        return abs(value) >= max(3.0 * noise, 1.0)
-
-    shifted_holds = [event.get("held_hours") or 0.0 for event in events if _above_noise(event, "level_shift_mm")]
-    summary: dict = {
-        "total": total_count,
-        "zero_hold_count": sum(1 for event in events if (event.get("held_hours") or 0) == 0),
-        "max_shifted_held_hours": _rounded(max(shifted_holds) if shifted_holds else 0.0),
-        "max_abs_step_mm": _rounded(max(abs(event["step_mm"]) for event in events)),
-        "nonzero_tail_shift_count": sum(1 for event in events if _above_noise(event, "tail_shift_mm")),
-    }
-    if len(events) < total_count:
-        summary["summarized_count"] = len(events)
-    tail_shifts = [abs(event["tail_shift_mm"]) for event in events if event.get("tail_shift_mm") is not None]
-    if tail_shifts:
-        summary["max_abs_tail_shift_mm"] = _rounded(max(tail_shifts))
-    if cadence_hours is not None and cadence_hours < 24 and len(events) >= 3:
-        hour_counts = Counter(str(event["time"])[11:16] for event in events if len(str(event.get("time", ""))) >= 16)
-        if hour_counts:
-            summary["hour_counts"] = dict(hour_counts.most_common(6))
-    return summary
-
-
 def _select_representative_events(events: list[dict], limit: int) -> list[dict]:
     if len(events) <= limit:
         return events
@@ -260,10 +230,7 @@ def _model_feature(feature: dict, *, include_events: bool = True) -> dict:
     }
     events = feature.get("events") or []
     if events:
-        total_count = feature.get("event_count") or len(events)
-        compact["event_summary"] = _event_summary(
-            events, total_count=total_count, cadence_hours=feature.get("cadence_hours"),
-        )
+        compact["event_summary"] = feature["event_summary"]
         if include_events:
             representative = _select_representative_events(events, _MAX_EVENTS_FOR_MODEL)
             compact["events"] = [_model_event(event) for event in representative]
@@ -400,7 +367,13 @@ def _model_facts(series: DisplacementSeries, features: dict, comparisons: dict, 
             "station_names": comparisons["station_names"],
             "failures": comparisons["failures"],
             "features": {
-                axis: {identifier: _model_feature(feature) for identifier, feature in by_station.items()}
+                axis: {
+                    identifier: {key: _rounded(feature[key]) for key in (
+                        "count", "begin_time", "end_time", "net_change_mm", "robust_slope_mm_day",
+                        "trend_supported", "gap_crossing_count", "max_step_mm", "max_step_time",
+                    ) if feature.get(key) is not None}
+                    for identifier, feature in by_station.items()
+                }
                 for axis, by_station in comparisons["common_period"].items()
             },
         }

@@ -85,7 +85,11 @@ def _ask_target_line(target: dict) -> str:
     if target.get("station_uuid"):
         location += f"（station_uuid: {target['station_uuid']}）"
     subject = {"rainfall": "；资料：降雨（结束时刻不含）", "displacement": "；资料：位移"}.get(target.get("kind"), "")
-    direction = {"n": "北向", "e": "东向", "u": "垂直"}.get(target.get("axis"))
+    direction = {
+        "n": "北向", "e": "东向", "u": "垂直",
+        "horizontal": "水平净位移（各站相对共同首时刻的北东变化矢量长度）",
+        "fixed": "相对本站固定参考的水平累计偏移",
+    }.get(target.get("axis"))
     if direction:
         subject += f"；选中方向：{direction}"
     reference = f"；原依据：{target['evidence_id']}" if target.get("evidence_id") else ""

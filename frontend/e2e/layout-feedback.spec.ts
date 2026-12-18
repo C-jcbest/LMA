@@ -3,7 +3,6 @@ import { expect, test, type Page } from '@playwright/test';
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/suggestions', (route) => route.fulfill({ json: { questions: [] } }));
   await page.route('**/api/stations', (route) => route.fulfill({ json: [] }));
-  await page.route('**/api/sessions/conclusions', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/inspections/latest', (route) => route.fulfill({
     json: { running: null, latest_attempt: null, inspection: null, stations: [] },
   }));
@@ -133,4 +132,42 @@ test('外观、完成通知与退出登录收在导航底部的设置菜单里',
   await page.getByRole('menuitemradio', { name: '深色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(menu).toHaveCount(0);
+});
+
+test('搜索结果删除支持撤销，切页后仍按原会话提交，拒绝时恢复', async ({ page }) => {
+  let rows = [...sessions];
+  const deleted: string[] = [];
+  await page.route('**/api/sessions?*', (route) => route.fulfill({ json: rows }));
+  await page.route('**/api/sessions/layout-*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    if (route.request().method() !== 'DELETE') return route.abort();
+    deleted.push(id);
+    if (id === 'layout-second') return route.fulfill({ status: 409, json: { detail: '忙' } });
+    rows = rows.filter((item) => item.id !== id);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/?page=records');
+  const records = page.getByRole('region', { name: '调查记录' });
+  await records.getByRole('searchbox').fill('调查');
+  const removeFirst = async () => {
+    const item = records.locator('[data-slot="aui_thread-list-item"]').first();
+    await item.hover();
+    await item.getByRole('button', { name: '更多选项' }).click();
+    await page.getByRole('menuitem', { name: '删除' }).click();
+  };
+  await removeFirst();
+  await page.getByRole('button', { name: '撤销' }).click();
+  await expect(records.getByText(sessions[0].name)).toBeVisible();
+  expect(deleted).toEqual([]);
+  await removeFirst();
+  await page.getByRole('button', { name: '今日', exact: true }).click();
+  await page.mouse.move(0, 0);
+  await expect.poll(() => deleted).toEqual(['layout-first']);
+  await page.getByRole('button', { name: '记录', exact: true }).click();
+  await expect(records.getByText(sessions[0].name)).toHaveCount(0);
+  await removeFirst();
+  await page.getByRole('button', { name: '立即确认移除' }).click();
+  await expect(page.getByRole('alert')).toContainText('未能删除');
+  await expect(records.getByText(sessions[1].name)).toBeVisible();
+  expect(deleted).toEqual(['layout-first', 'layout-second']);
 });

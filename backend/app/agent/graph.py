@@ -24,7 +24,6 @@ from app.beidou.client import BeidouApiError
 from app.agent.tool_protocol import ToolFailure, ToolInputError, raise_tool_validation_error
 from app.agent.tool_feedback import ToolFeedbackMiddleware
 from app.agent.context import build_context_usage
-from app.agent.skills import SkillRoutingMiddleware
 from app.agent.station_records import StationRecordsMiddleware
 from app.agent.message_context import guard_answer, model_messages, stamp_user_message
 from app.agent.summarization import create_summarization_middleware, _get_summary_model
@@ -242,7 +241,6 @@ def create_lma_agent(
             create_summarization_middleware(
                 _get_summary_model() if summary_model is None else summary_model,
             ),
-            SkillRoutingMiddleware(),
             ModelCallLimitMiddleware(run_limit=settings.agent_model_run_limit, exit_behavior="error"),
             QueryCallLimitMiddleware(run_limit=settings.agent_tool_run_limit, exit_behavior="continue"),
             StreamingModelRetryMiddleware(**retry_options),

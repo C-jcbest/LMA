@@ -1,3 +1,4 @@
+import type { Session } from '@/services/api';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLangGraphRuntime, useLangGraphSend } from '@assistant-ui/react-langgraph';
 import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
@@ -17,6 +18,7 @@ type RecoveryError = 'history' | 'run' | null;
 const JOIN_RUN_KEY = 'lmaJoinActiveRun';
 const isJoinRun = (runConfig: unknown) =>
   typeof runConfig === 'object' && runConfig !== null && (runConfig as Record<string, unknown>)[JOIN_RUN_KEY] === true;
+export const SessionIndexContext = createContext<ReadonlyMap<string, Session>>(new Map());
 export const ModelRetryContext = createContext(false);
 const RequestedSessionContext = createContext<string | undefined>(undefined);
 const RecoveryContext = createContext<{ error: RecoveryError; runtime: ReturnType<typeof useLangGraphRuntime> } | null>(null);
@@ -143,7 +145,14 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
     focusStationRef.current = stationName;
   }, []);
 
-  const adapter = useMemo(() => createSessionListAdapter(client, scope?.stationUuid), [client, scope?.stationUuid]);
+  const [index, setIndex] = useState<ReadonlyMap<string, Session>>(new Map());
+  const adapter = useMemo(() => createSessionListAdapter(client, scope?.stationUuid, (page, first) => {
+    setIndex((current) => {
+      const next = new Map(first ? [] : current);
+      for (const session of page) next.set(session.id, session);
+      return next;
+    });
+  }), [client, scope?.stationUuid]);
   const runtime = useLangGraphRuntime({
     threadId,
     onThreadIdChange: handleThreadIdChange,
@@ -228,7 +237,9 @@ export function AssistantProvider({ client, children, scope }: { client: LmaClie
               {scope && <StationDraft stationUuid={scope.stationUuid} />}
               <ActiveRunRejoin pendingJoins={pendingJoins.current} />
               <ModelRetryContext.Provider value={!!threadId && retryingSession === threadId}>
-                <FocusStationContext.Provider value={setFocusStation}>{children}</FocusStationContext.Provider>
+                <SessionIndexContext.Provider value={index}>
+                  <FocusStationContext.Provider value={setFocusStation}>{children}</FocusStationContext.Provider>
+                </SessionIndexContext.Provider>
               </ModelRetryContext.Provider>
             </StationDraftsContext.Provider>
           </RequestedSessionContext.Provider>

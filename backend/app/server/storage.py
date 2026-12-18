@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS lma_station_results (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (session_id, tool_call_id, station_uuid)
 );
+CREATE INDEX IF NOT EXISTS lma_results_by_session ON lma_station_results(session_id, created_at DESC, tool_call_id);
 CREATE INDEX IF NOT EXISTS lma_station_results_recent ON lma_station_results(station_uuid, created_at DESC);
 CREATE TABLE IF NOT EXISTS lma_station_records (
     session_id uuid NOT NULL REFERENCES lma_sessions(id) ON DELETE CASCADE,
@@ -146,18 +147,28 @@ class SessionStorage:
                     )
 
     async def station_records(self, station_uuid, limit=20):
-        """测点页的历次调查：每个提问一行，附该会话对此测点最近登记的结论。"""
+        """先按调查分页，再返回该站的每轮问题和最近结论。"""
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                """SELECT r.session_id, r.anchor_id, r.station_uuid, r.station_name, s.name AS session_name,
-                          c.status, COALESCE(c.reason, r.question) AS reason, r.created_at
-                   FROM lma_station_records r JOIN lma_sessions s ON s.id = r.session_id
-                   LEFT JOIN LATERAL (
+                """WITH recent AS (
+                       SELECT DISTINCT ON (r.session_id) r.session_id, r.anchor_id, r.station_uuid,
+                           r.station_name, s.name AS session_name, r.question, r.created_at
+                       FROM lma_station_records r JOIN lma_sessions s ON s.id = r.session_id
+                       WHERE r.station_uuid = %s AND NOT s.archived
+                       ORDER BY r.session_id, r.created_at DESC, r.anchor_id
+                   ), page AS (
+                       SELECT * FROM recent ORDER BY created_at DESC, session_id LIMIT %s
+                   )
+                   SELECT p.*, c.status, COALESCE(c.reason, p.question) AS reason,
+                       (SELECT jsonb_agg(jsonb_build_object('anchor_id', a.anchor_id, 'question', a.question)
+                                         ORDER BY a.created_at, a.anchor_id)
+                        FROM lma_station_records a
+                        WHERE a.session_id = p.session_id AND a.station_uuid = p.station_uuid) AS questions
+                   FROM page p LEFT JOIN LATERAL (
                        SELECT status, reason FROM lma_station_results
-                       WHERE session_id = r.session_id AND station_uuid = r.station_uuid
-                       ORDER BY created_at DESC LIMIT 1
-                   ) c ON true
-                   WHERE r.station_uuid = %s AND NOT s.archived ORDER BY r.created_at DESC LIMIT %s""",
+                       WHERE session_id = p.session_id AND station_uuid = p.station_uuid
+                       ORDER BY created_at DESC, tool_call_id LIMIT 1
+                   ) c ON true ORDER BY p.created_at DESC, p.session_id""",
                 (station_uuid, limit),
             )
             return await cursor.fetchall()
@@ -182,43 +193,41 @@ class SessionStorage:
             inspection = await cursor.fetchone()
         return {"conclusions": conclusions, "latest_inspection": inspection}
 
-    async def session_conclusions(self):
-        """记录页：每个会话最近一次登记涉及的测点状态。"""
+    async def list(
+        self, limit: int, offset: int, station_uuid: str | None = None,
+        search: str | None = None, status: str | None = None,
+    ) -> list[dict]:
+        """筛选和展示都以最近一次登记为准，多站取最高优先级。"""
+        query = (search or "").strip()
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                """WITH latest AS (SELECT DISTINCT ON (session_id) session_id, tool_call_id FROM lma_station_results
-                                  ORDER BY session_id, created_at DESC)
-                   SELECT r.session_id, r.station_uuid, r.station_name, r.status FROM lma_station_results r
-                   JOIN latest USING (session_id, tool_call_id) ORDER BY r.session_id, r.station_uuid""",
-            )
-            return await cursor.fetchall()
-
-    async def list(self, limit: int, offset: int, station_uuid: str | None = None, search: str | None = None) -> list[dict]:
-        async with self.pool.connection() as connection:
-            if search and search.strip():
-                query = search.strip()
-                cursor = await connection.execute(
-                    """SELECT s.* FROM lma_sessions s
-                       WHERE NOT s.archived AND (%s::text IS NULL OR s.station_uuid = %s)
-                         AND (strpos(lower(s.name), lower(%s)) > 0
-                           OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
-                             AND strpos(lower(r.station_name), lower(%s)) > 0)
-                           OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
-                             AND strpos(lower(r.station_name), lower(%s)) > 0))
-                       ORDER BY s.updated_at DESC, s.id DESC LIMIT %s OFFSET %s""",
-                    (station_uuid, station_uuid, query, query, query, limit, offset),
-                )
-                return await cursor.fetchall()
-            if station_uuid is not None:
-                cursor = await connection.execute(
-                    """SELECT * FROM lma_sessions WHERE station_uuid = %s AND archived = false
-                       ORDER BY updated_at DESC, id DESC LIMIT %s OFFSET %s""",
-                    (station_uuid, limit, offset),
-                )
-                return await cursor.fetchall()
-            cursor = await connection.execute(
-                "SELECT * FROM lma_sessions ORDER BY updated_at DESC, id DESC LIMIT %s OFFSET %s",
-                (limit, offset),
+                """SELECT s.*, latest.conclusions
+                   FROM lma_sessions s
+                   LEFT JOIN LATERAL (
+                       SELECT jsonb_agg(jsonb_build_object(
+                           'station_name', r.station_name, 'station_uuid', r.station_uuid, 'status', r.status
+                       ) ORDER BY CASE r.status
+                           WHEN '需人工复核' THEN 1 WHEN '持续关注' THEN 2
+                           WHEN '数据不足' THEN 3 WHEN '暂无法分析' THEN 4 ELSE 5 END,
+                           r.station_name, r.station_uuid) AS conclusions
+                       FROM lma_station_results r
+                       WHERE r.session_id = s.id AND r.tool_call_id = (
+                           SELECT tool_call_id FROM lma_station_results
+                           WHERE session_id = s.id ORDER BY created_at DESC, tool_call_id LIMIT 1
+                       )
+                   ) latest ON true
+                   WHERE NOT s.archived AND (%(station)s::text IS NULL OR s.station_uuid = %(station)s)
+                     AND (%(q)s = '' OR strpos(lower(s.name), lower(%(q)s)) > 0
+                       OR EXISTS (SELECT 1 FROM lma_station_records r WHERE r.session_id = s.id
+                                  AND strpos(lower(r.station_name), lower(%(q)s)) > 0)
+                       OR EXISTS (SELECT 1 FROM lma_station_results r WHERE r.session_id = s.id
+                                  AND strpos(lower(r.station_name), lower(%(q)s)) > 0))
+                     AND (%(status)s::text IS NULL OR %(status)s = CASE
+                       WHEN latest.conclusions IS NULL THEN 'none'
+                       WHEN latest.conclusions->0->>'status' IN ('数据不足','暂无法分析') THEN '数据待核查'
+                       ELSE latest.conclusions->0->>'status' END)
+                   ORDER BY s.updated_at DESC, s.id DESC LIMIT %(limit)s OFFSET %(offset)s""",
+                {"station": station_uuid, "q": query, "status": status, "limit": limit, "offset": offset},
             )
             return await cursor.fetchall()
 
@@ -512,6 +521,7 @@ class SessionStorage:
             cursor = await connection.execute(
                 """SELECT DISTINCT ON (station_uuid) station_uuid, station_name, status, reason, session_id, created_at
                    FROM lma_station_results WHERE station_uuid = ANY(%s)
+                     AND EXISTS (SELECT 1 FROM lma_sessions s WHERE s.id = session_id AND NOT s.archived)
                    ORDER BY station_uuid, created_at DESC""",
                 ([row["station_uuid"] for row in stations],),
             )

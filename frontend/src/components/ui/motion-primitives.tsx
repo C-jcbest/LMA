@@ -33,6 +33,7 @@ interface PendingDelete {
   remainingMs: number;
   startedAt: number;
   paused: boolean;
+  saving?: boolean;
 }
 
 interface SessionUndoContextValue {
@@ -55,6 +56,8 @@ const SessionUndoContext = createContext<SessionUndoContextValue>(NOOP_UNDO);
 
 export function SessionUndoProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingDelete[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
+  const committing = useRef(new Set<string>());
   const pendingRef = useRef<PendingDelete[]>([]);
   pendingRef.current = pending;
 
@@ -62,8 +65,15 @@ export function SessionUndoProvider({ children }: { children: ReactNode }) {
     const item = pendingRef.current.find((entry) => entry.id === id);
     if (!item) return;
     if (item.timerId !== null) window.clearTimeout(item.timerId);
-    setPending((current) => current.filter((entry) => entry.id !== id));
-    void item.commit().catch(() => {});
+    if (committing.current.has(id)) return;
+    committing.current.add(id);
+    setPending((current) => current.map((entry) => entry.id === id ? { ...entry, saving: true } : entry));
+    void item.commit().catch(() => {
+      setFailed(item.label);
+    }).finally(() => {
+      committing.current.delete(id);
+      setPending((current) => current.filter((entry) => entry.id !== id));
+    });
   }, []);
 
   const undoDelete = useCallback((id: string) => {
@@ -99,28 +109,35 @@ export function SessionUndoProvider({ children }: { children: ReactNode }) {
     const flushAll = () => {
       for (const item of pendingRef.current) {
         if (item.timerId !== null) window.clearTimeout(item.timerId);
-        void item.commit().catch(() => {});
+        commitItem(item.id);
       }
-      pendingRef.current = [];
     };
     window.addEventListener('pagehide', flushAll);
     return () => {
       window.removeEventListener('pagehide', flushAll);
       flushAll();
     };
-  }, []);
+  }, [commitItem]);
 
   const pendingIds = useMemo(() => new Set(pending.map((item) => item.id)), [pending]);
   const value = useMemo(
     () => ({ pendingIds, scheduleDelete, undoDelete }),
     [pendingIds, scheduleDelete, undoDelete],
   );
-  const latest = pending.at(-1);
+  const latest = pending.filter((entry) => !entry.saving).at(-1);
 
   return (
     <SessionUndoContext.Provider value={value}>
       {children}
       <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex justify-center px-4">
+        {failed && (
+          <div role="alert" className="pointer-events-auto flex items-center gap-3 rounded-xl border bg-background px-4 py-2 text-sm shadow-md">
+            未能删除「{failed}」，请稍后重试。
+            <Button size="icon-xs" variant="ghost" aria-label="关闭错误提示" onClick={() => setFailed(null)}>
+              <XIcon />
+            </Button>
+          </div>
+        )}
         <AnimatePresence>
           {latest && (
             <motion.div

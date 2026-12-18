@@ -1,5 +1,6 @@
+import { useSessionPages } from '@/features/records/Sessions';
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
-import { useAui, useAuiState } from '@assistant-ui/react';
+import { useAui } from '@assistant-ui/react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ActivityIcon,
@@ -37,8 +38,8 @@ export const CommandPalette: FC<{
   const { goHome, goStations, goRecords, openStation, startConversation, showConversation } = useNavigation();
   const { latest } = useInspection();
   const { resolvedTheme, setPreference } = useTheme();
-  const threadItems = useAuiState((state) => state.threads.threadItems);
   const [query, setQuery] = useState('');
+  const { records } = useSessionPages(query.trim(), 'all', open);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -106,18 +107,19 @@ export const CommandPalette: FC<{
       };
     });
 
-    const sessionItems: CommandItem[] = threadItems.slice(0, 12).map((item) => ({
+    const sessionItems: CommandItem[] = records.filter((item) => item.name.trim() && item.name !== "新会话").map((item) => ({
       id: `session:${item.id}`,
       group: '最近调查',
-      label: item.title || '新会话',
-      keywords: (item.title || '新会话').toLowerCase(),
+      label: item.name,
+      meta: new Date(item.updated_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
+      keywords: query.trim().toLowerCase(),
       onSelect: run(() => {
         void aui.threads().switchToThread(item.id);
         showConversation();
       }),
     }));
 
-    return [...stationItems, ...sessionItems, ...navItems];
+    return [...sessionItems, ...stationItems, ...navItems];
   }, [
     aui,
     goHome,
@@ -131,7 +133,8 @@ export const CommandPalette: FC<{
     startConversation,
     stationsQuery.data,
     resolvedTheme,
-    threadItems,
+    records,
+    query,
   ]);
 
   const filtered = useMemo(() => {
@@ -140,7 +143,7 @@ export const CommandPalette: FC<{
       const nav = items.filter((item) => item.group === '导航');
       const stations = items.filter((item) => item.group === '测点').slice(0, 6);
       const sessions = items.filter((item) => item.group === '最近调查').slice(0, 4);
-      return [...stations, ...sessions, ...nav];
+      return [...sessions, ...stations, ...nav];
     }
     return items.filter((item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q)).slice(0, 16);
   }, [items, query]);

@@ -18,7 +18,6 @@ import { useStationInspector, type InspectorViewState } from './StationInspector
 import {
   buildTimelineOption,
   dailyRainfallWithin,
-  displacementBasis,
   displacementBasisLabel,
   displacementOf,
   horizontalChange,
@@ -60,7 +59,6 @@ const azimuthCompass = (degrees: number) => COMPASS_LABELS[Math.floor(((degrees 
 export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   const reference = referenceOf(data);
   const displacement = displacementOf(data);
-  const basis = displacementBasis(data);
   const coordinateNote = data.quality?.coordinate_note;
   const horizontal = horizontalChange(data);
   const horizontalMagnitude = horizontal ? Math.hypot(horizontal.north, horizontal.east) : 0;
@@ -81,9 +79,7 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        {basis !== 'partial' ? (
-          <span>{basis === 'fixed' ? '累计位移' : '本窗口净变化'}</span>
-        ) : <span />}
+        <span>本窗口净变化</span>
         {horizontalAzimuth !== null && (
           <span
             className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums"
@@ -105,14 +101,13 @@ export const WindowMetrics: FC<{ data: GnssArtifactData }> = ({ data }) => {
             <div key={axis} className="min-w-0">
               <dt className="text-sm text-muted-foreground">
                 {label}
-                {basis === 'partial' && <span className="block text-xs">{hasReference ? '累计' : '本窗口变化'}</span>}
               </dt>
               <dd className="mt-0.5 text-xl font-medium tabular-nums">
-                {formatMillimeters(hasReference ? latestOf(axis) : windowChange(axis))}
+                {formatMillimeters(windowChange(axis))}
                 <span className="ms-1 text-sm font-normal text-muted-foreground">mm</span>
               </dd>
               {hasReference && (
-                <dd className="text-xs text-muted-foreground tabular-nums">本窗口 {formatMillimeters(windowChange(axis))} mm</dd>
+                <dd className="text-xs text-muted-foreground tabular-nums">累计 {formatMillimeters(latestOf(axis))} mm</dd>
               )}
             </div>
           );

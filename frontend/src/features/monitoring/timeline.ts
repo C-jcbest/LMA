@@ -199,6 +199,55 @@ export function peerSeriesFor(
   return result;
 }
 
+export type ComparisonMetric = 'horizontal' | 'fixed' | Axis;
+export interface StationComparison {
+  metric: ComparisonMetric;
+  times: string[];
+  lines: { id: string; name: string; values: number[] }[];
+}
+
+export function compareStations(stations: GnssArtifactData[], metric: ComparisonMetric): StationComparison {
+  const axes: Axis[] = metric === 'horizontal' || metric === 'fixed' ? ['n', 'e'] : [metric];
+  const series = stations.map((station) => {
+    const reference = referenceOf(station);
+    const points = new Map<string, GnssPointArtifact>();
+    const seen = new Set<string>();
+    for (const point of station.points) {
+      if (seen.has(point.time)) {
+        points.delete(point.time);
+        continue;
+      }
+      seen.add(point.time);
+      if (axes.every((axis) => toFiniteGnssNumber(point[axis]) !== null)) {
+        points.set(point.time, point);
+      }
+    }
+    return { station, points, reference };
+  });
+  const times = [...(series[0]?.points.keys() ?? [])]
+    .filter((time) => series.every(({ points }) => points.has(time)))
+    .sort();
+  if (times.length < 2 || (metric === 'fixed' && series.some(({ reference }) => reference.n === null || reference.e === null))) {
+    return { metric, times, lines: [] };
+  }
+  const lines = series.map(({ station, points, reference }) => {
+    const first = points.get(times[0]!)!;
+    const origin = metric === 'fixed' ? reference : first;
+    const values = times.map((time) => {
+      const point = points.get(time)!;
+      const shift = (axis: Axis) => (Number(point[axis]) - Number(origin[axis])) * MILLIMETERS_PER_METER;
+      if (metric === 'horizontal' || metric === 'fixed') {
+        return roundToHundredth(Math.hypot(shift('n'), shift('e')));
+      }
+      return roundToHundredth(shift(metric));
+    });
+    const duplicate = stations.some((item) => item !== station && item.station_name === station.station_name);
+    const name = duplicate ? station.station_name + ' · ' + station.station_uuid.slice(-6) : station.station_name;
+    return { id: station.station_uuid, name, values };
+  });
+  return { metric, times, lines };
+}
+
 export interface ChartColors {
   text: string;
   mutedText: string;
@@ -222,6 +271,7 @@ export interface TimelineInput {
   rainfall: readonly DailyRainfall[];
   peers: readonly PeerSeries[];
   mode: TimelineMode;
+  comparison?: StationComparison;
   findings?: readonly ScreeningFinding[];
 }
 
@@ -317,7 +367,17 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
   const lineValues = (key: 'n' | 'e' | 'u' | 'h') =>
     displacement.map((point) => [toMillis(point.time), point[key]] as const);
 
-  const lines = mode === 'components'
+  const palette = [colors.primary, colors.north, colors.east, colors.up];
+  const comparison = input.comparison;
+  let lines;
+  if (comparison?.lines.length) {
+    lines = comparison.lines.map((line, index) => displacementLine(
+      line.name,
+      line.values.map((value, i) => [toMillis(comparison.times[i]!), value] as const),
+      palette[index]!, index === 0 ? 2.25 : 1.75, 'series',
+    ));
+  } else {
+    lines = mode === 'components'
     ? [
         displacementLine('北向 N', lineValues('n'), colors.north, 1.75),
         displacementLine('东向 E', lineValues('e'), colors.east, 1.75),
@@ -333,6 +393,7 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
         )),
         displacementLine(`${data.station_name} 水平`, lineValues('h'), colors.primary, 2.25, 'series'),
       ];
+  }
 
   const gapName = data.quality?.coordinate_note ? UNAVAILABLE_SERIES_NAME : GAP_SERIES_NAME;
   const hasGaps = data.summary.gaps.length > 0;
@@ -391,13 +452,14 @@ export function buildTimelineOption(input: TimelineInput, colors: ChartColors): 
         ]
       : [{ left: 48, right: 12, top: 44, bottom: 64 }],
     legend: {
+      type: "scroll",
       top: 0,
       left: 44,
       itemWidth: 14,
       itemHeight: 8,
       textStyle: { color: colors.text, fontSize: 12 },
       data: [
-        ...(mode === 'components' ? lines : lines.slice(-1)).map((line) => line.name),
+        ...lines.map((line) => line.name),
         ...(hasRainfall ? [RAINFALL_SERIES_NAME] : []),
         ...(hasGaps ? [{ name: gapName, icon: 'rect', itemStyle: { color: colors.gap } }] : []),
       ],

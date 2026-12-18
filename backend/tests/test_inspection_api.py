@@ -188,7 +188,10 @@ class InspectionApiTests(unittest.TestCase):
         self.assertEqual({row["station_name"] for row in response.json()}, {"测试点 A", "测试点 B", "基准站 R"})
         self.assertEqual(len(self.model.script), remaining)
         self.beidou.station_list_unavailable = True
-        response = self.client.get("/stations")
+        self.assertEqual(self.client.get("/stations").status_code, 200)
+        self.assertEqual(self.client.get("/lab/scopes").status_code, 200)
+        with patch("app.monitoring_data._STATION_LIST_TTL_SECONDS", -1):
+            response = self.client.get("/stations")
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("PRIVATE_UPSTREAM", response.text)
 
@@ -214,12 +217,12 @@ class InspectionApiTests(unittest.TestCase):
             "messages": [{"type": "human", "id": question_id, "content": "下一步看什么？"}],
             "focus_station": "测试点 A",
         })
-        records = self.client.get(f"/stations/{STATION_A_UUID}/timeline").json()["records"]
+        records = self.client.get(f"/stations/{STATION_A_UUID}/records").json()
         record = next(row for row in records if row["session_id"] == session_id)
         self.assertEqual(record["anchor_id"], question_id)
         self.assertIsNone(record["status"])
         self.assertEqual(record["reason"], "下一步看什么？")
-        self.assertFalse(any(row["session_id"] == session_id for row in self.client.get("/sessions/conclusions").json()))
+        self.assertIn(session_id, [row["id"] for row in self.client.get("/sessions?status=none").json()])
 
     def test_recheck_does_not_redate_other_stations(self):
         original = self.inspect()
@@ -278,11 +281,13 @@ class InspectionApiTests(unittest.TestCase):
         self.assertEqual(timeline["station_name"], "测试点 A")
         self.assertEqual(timeline["group_name"], "K3")
         self.assertEqual(timeline["series"]["sampling"]["mode"], "sample_times")
-        self.assertEqual(timeline["records"][0]["session_id"], session_id)
-        self.assertEqual(timeline["records"][0]["status"], "需人工复核")
+        self.assertNotIn("records", timeline)
+        records = self.client.get(f"/stations/{STATION_A_UUID}/records").json()
+        self.assertEqual(records[0]["session_id"], session_id)
+        self.assertEqual(records[0]["status"], "需人工复核")
         self.assertEqual(len(self.model.script), calls_after_run)
 
-        conclusions = [row for row in self.client.get("/sessions/conclusions").json() if row["session_id"] == session_id]
+        conclusions = next(row["conclusions"] for row in self.client.get("/sessions", params={"status": "需人工复核", "search": "测试点 A"}).json() if row["id"] == session_id)
         self.assertEqual([(row["station_name"], row["status"]) for row in conclusions], [("测试点 A", "需人工复核")])
 
         self.assertIsNone(self.client.get("/stations/uuid-基准站 R/timeline").json()["series"])

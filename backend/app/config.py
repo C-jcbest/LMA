@@ -64,11 +64,11 @@ class Settings(BaseSettings):
     auth_secret: str = ""
 
 
-    context_token_threshold: int = Field(default=800_000, gt=0)
+    context_token_threshold: int = Field(default=80_000, gt=0)
     context_model_context: int = Field(
         gt=0
     )
-    context_keep_tokens: int = Field(default=400_000, gt=0)
+    context_keep_tokens: int = Field(default=32_000, gt=0)
     context_summary_max_tokens: int = Field(default=2000, gt=0)
     compress_thinking: bool = False
 

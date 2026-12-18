@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSessionListAdapter } from '@/lib/session-list-adapter';
 import { AssistantProvider } from '@/app/providers/AssistantProvider';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { App } from '@/App';
 import { AppLayout } from '@/app/AppLayout';
 import { useAui, useAuiState } from '@assistant-ui/react';
@@ -47,7 +48,6 @@ describe('AssistantProvider 与 App 组装 (P2)', () => {
       listStations: vi.fn().mockResolvedValue([]),
       getLatestInspection: vi.fn().mockResolvedValue({ running: null, latest_attempt: null, inspection: null, stations: [] }),
       listSessions: vi.fn().mockResolvedValue([]),
-      listSessionConclusions: vi.fn().mockResolvedValue([]),
       createSession: vi.fn().mockResolvedValue({ id: 'new-thread' }),
       getSession: vi.fn().mockImplementation(async (id: string) => ({
         id, name: '会话 ' + id, archived: false,
@@ -96,7 +96,7 @@ describe('AssistantProvider 与 App 组装 (P2)', () => {
     render(
       <AssistantProvider client={mockClient}>
         <RuntimeActions />
-        <AppLayout />
+        <TooltipProvider><AppLayout /></TooltipProvider>
       </AssistantProvider>,
     );
     expect(await screen.findByText('已有调查')).toBeInTheDocument();
