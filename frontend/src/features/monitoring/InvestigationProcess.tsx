@@ -265,8 +265,8 @@ export const InvestigationProcess: FC = () => {
     <div
       data-slot="investigation"
       className={cn(
-        'investigation-process mb-3 flex flex-col gap-2',
-        hasAnswerBelow && 'mb-4 border-b border-border/50 pb-3',
+        'investigation-process mb-3 flex flex-col gap-1.5 sm:gap-2',
+        hasAnswerBelow && 'mb-4 border-b border-border/50 pb-0.5 sm:pb-2.5',
       )}
     >
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>

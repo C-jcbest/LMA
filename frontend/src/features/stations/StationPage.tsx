@@ -366,32 +366,36 @@ function StationWindowContext({ data, comparison, enabled }: {
   const loading = useConversationLoading();
   const thread = useAuiState((s) => s.threads.mainThreadId);
   const started = useAuiState((s) => s.thread.messages.length > 0);
-  const composerTargets = useAuiState((s) => askTargetsOfRunConfig(s.composer.runConfig));
+  // 必须返回原始值，避免 useAuiState 每次产生新数组触发无限重渲染。
+  const composerTargetCount = useAuiState((s) => askTargetsOfRunConfig(s.composer.runConfig).length);
+  const prevCount = useRef(composerTargetCount);
   const lastAuto = useRef<{ key: string; targets: AskTarget[] } | null>(null);
   const dismissedKey = useRef<string | null>(null);
 
   const targets = useMemo(() => (data?.points.length ? windowTargets(data, comparison) : []), [data, comparison]);
-  const targetKey = useMemo(
-    () => targets.map((t) => `${t.stationUuid ?? t.stationName}:${t.axis ?? ''}:${t.start}:${t.end}`).join('|'),
-    [targets],
+  const scopeKey = useMemo(
+    () => `${thread}:${targets.map((t) => `${t.stationUuid ?? t.stationName}:${t.axis ?? ''}:${t.start}:${t.end}`).join('|')}`,
+    [thread, targets],
   );
 
   useEffect(() => {
-    if (lastAuto.current && lastAuto.current.key === targetKey && composerTargets.length === 0) {
-      dismissedKey.current = targetKey;
+    const cleared = prevCount.current > 0 && composerTargetCount === 0;
+    prevCount.current = composerTargetCount;
+    if (cleared && enabled && !loading && !started && lastAuto.current?.key === scopeKey) {
+      dismissedKey.current = scopeKey;
     }
-  }, [composerTargets.length, targetKey]);
+  }, [composerTargetCount, enabled, loading, scopeKey, started]);
 
   useEffect(() => {
     if (!enabled || loading || started || !targets.length) return;
-    if (dismissedKey.current === targetKey) return;
+    if (dismissedKey.current === scopeKey) return;
     const current = askTargetsOfRunConfig(aui.composer().getState().runConfig);
     // 用户框选或引用的范围优先于自动带入的窗口。
     if (current.some((target) => !(lastAuto.current?.targets.includes(target)))) return;
-    if (lastAuto.current?.key === targetKey && current.length === targets.length) return;
-    lastAuto.current = { key: targetKey, targets };
+    if (lastAuto.current?.key === scopeKey && current.length === targets.length) return;
+    lastAuto.current = { key: scopeKey, targets };
     setAskTargets(aui, targets);
-  }, [aui, thread, targets, targetKey, enabled, loading, started]);
+  }, [aui, targets, scopeKey, enabled, loading, started]);
   return null;
 }
 
