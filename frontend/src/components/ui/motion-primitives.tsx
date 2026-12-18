@@ -4,7 +4,6 @@ import { RotateCcwIcon, XIcon } from 'lucide-react';
 import { Button } from './button';
 
 export const SPRING_SNAPPY = { type: 'spring', stiffness: 520, damping: 38, mass: 0.8 } as const;
-export const SPRING_PANEL = { type: 'spring', stiffness: 360, damping: 34, mass: 0.9 } as const;
 export const EASE_OUT = { duration: 0.2, ease: [0.22, 1, 0.36, 1] } as const;
 export const EASE_IN = { duration: 0.14, ease: [0.4, 0, 1, 1] } as const;
 

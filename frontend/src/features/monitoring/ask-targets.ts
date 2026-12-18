@@ -1,6 +1,6 @@
 import type { ToolArtifactEnvelopeFor } from '@/types/envelope';
 import type { ChartRange, ChartSelection } from './TimelineChart';
-import { chartClock, chartMillis } from './chart-time';
+import { chartClock, chartMillis, formatDay } from './chart-time';
 import type { ComposerState, useAui } from '@assistant-ui/react';
 
 export type AskKind = 'displacement' | 'rainfall';
@@ -95,11 +95,6 @@ export function clearAskTargets(aui: Aui) {
 }
 
 const isMidnight = (time: number) => chartClock(time).slice(11) === '00:00' && time % 60000 === 0;
-
-const formatDay = (time: number) => {
-  const [, month, day] = chartClock(time).slice(0, 10).split('-');
-  return Number(month) + '月' + Number(day) + '日';
-};
 
 const formatClock = (time: number) => chartClock(time).slice(11);
 

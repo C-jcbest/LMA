@@ -17,7 +17,6 @@ interface NavigationValue extends NavigationLocation {
   returnFromStation: () => void;
   goStations: () => void;
   goRecords: () => void;
-  goLab: () => void;
   openStation: (stationUuid: string) => void;
   showStationResult: (resultAnchor?: string) => void;
 }
@@ -111,7 +110,6 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     },
     goStations: () => navigate({ page: 'stations', stationUuid: null }),
     goRecords: () => navigate({ page: 'records', stationUuid: null }),
-    goLab: () => navigate({ page: 'lab', stationUuid: null }),
     openStation: (stationUuid) => {
       if (location.page !== 'station') {
         stationOrigin.current = location;

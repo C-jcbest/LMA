@@ -22,10 +22,10 @@ import { useChartColors } from '@/features/monitoring/chartColors';
 import { investigationStatusLabel } from '@/features/monitoring/investigation';
 import { useSessions } from '@/features/records/Sessions';
 import { useSessionUndo } from '@/components/ui/motion-primitives';
-import { WindowMetrics } from '@/features/monitoring/StationInspector';
+import { WindowMetrics } from '@/features/monitoring/WindowMetrics';
 import { chartClock, chartDay, chartMillis } from '@/features/monitoring/chart-time';
 import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
-import { StatusDot } from '@/features/monitoring/status';
+import { statusColorToken, StatusDot } from '@/features/monitoring/status';
 import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, compareStations, referenceOf, type DailyRainfall, type ComparisonMetric, type StationComparison } from '@/features/monitoring/timeline';
 import { formatSigned } from '@/features/monitoring/format';
 import { RainEvents } from '@/features/monitoring/RainEvents';
@@ -619,12 +619,6 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
     const east = inspection?.metrics?.net_change_mm?.e;
     const hasHorizontal = typeof north === 'number' && typeof east === 'number';
     const status = inspection?.last_conclusion?.status ?? inspection?.screening ?? null;
-    const colorMap: Record<string, string> = {
-      需人工复核: '--status-critical',
-      建议调查: '--status-attention',
-      持续关注: '--status-attention',
-      未见明显变化: '--status-normal',
-    };
     const primary: MapStation = {
       id: self.station_uuid,
       name: self.station_name,
@@ -636,7 +630,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
       period: '90 天水平变化',
       status: status ? investigationStatusLabel(status) : null,
       reason: inspection?.last_conclusion?.reason ?? null,
-      colorToken: (status && colorMap[status]) || '--status-unknown',
+      colorToken: statusColorToken(status),
     };
     const references: ReferenceStation[] = sameGroupStations
       .filter((peer) => peer.station_uuid !== self.station_uuid && peer.latitude != null && peer.longitude != null)

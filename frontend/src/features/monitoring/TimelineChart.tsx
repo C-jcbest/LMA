@@ -16,7 +16,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { XIcon, ZoomInIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { AskKind } from './ask-targets';
-import { chartClock, chartDay, rainfallDays } from './chart-time';
+import { chartDay, formatDay, rainfallDays } from './chart-time';
 
 echarts.use([
   CustomChart,
@@ -93,11 +93,6 @@ const enableDragSelection = (chart: echarts.ECharts) => {
     key: 'brush',
     brushOption: { brushType: 'lineX', brushMode: 'single' },
   });
-};
-
-const formatDay = (time: number) => {
-  const [, month, day] = chartClock(time).slice(0, 10).split('-');
-  return Number(month) + '月' + Number(day) + '日';
 };
 
 export default function TimelineChart({

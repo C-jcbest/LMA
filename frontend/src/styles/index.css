@@ -32,7 +32,6 @@
   --status-attention: hsl(36 92% 46%);
   --status-critical: hsl(2 72% 48%);
   --status-unknown: hsl(240 4% 66%);
-  --warning: var(--status-attention);
 
   --chart-north: hsl(212 86% 46%);
   --chart-east: hsl(168 72% 32%);
@@ -104,7 +103,6 @@
   --color-status-attention: var(--status-attention);
   --color-status-critical: var(--status-critical);
   --color-status-unknown: var(--status-unknown);
-  --color-warning: var(--warning);
   --color-chart-north: var(--chart-north);
   --color-chart-rain: var(--chart-rain);
 
@@ -207,11 +205,6 @@
 .today-columns {
   display: none;
 }
-.today-trend-label {
-  white-space: nowrap;
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-}
 .today-row-trend {
   display: flex;
   align-items: center;
@@ -257,7 +250,6 @@
     display: grid;
     padding-block: 10px;
   }
-  .today-trend-label,
   .today-change-period {
     display: none;
   }
@@ -762,7 +754,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-.new-investigation-intro, .new-investigation-question {
+.new-investigation-intro {
   animation: investigation-enter var(--duration-slow) var(--ease-out) both;
 }
 

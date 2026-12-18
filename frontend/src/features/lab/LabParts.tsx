@@ -7,7 +7,8 @@ import { useNavigation } from '@/app/navigation';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { SPRING_SNAPPY } from '@/components/ui/motion-primitives';
 import { Progress } from '@/components/ui/progress';
-import { formatMillimeters, StatusDot } from '@/features/monitoring/status';
+import { formatMillimeters, SCREENING_ORDER, StatusDot } from '@/features/monitoring/status';
+import type { Screening } from '@/services/api';
 import { TrendLine } from '@/features/monitoring/TrendLine';
 import { cn } from 'cn';
 
@@ -67,7 +68,6 @@ interface RowProps {
   context_notes?: string[];
 }
 
-const ROW_ORDER: Record<string, number> = { 建议调查: 1, 数据不足: 2, 暂无法分析: 2, 未见明显变化: 3 };
 const PENDING_ORDER = 4;
 
 const WINDOW_LABEL = { long: '90 天', recent: '近 7 天' } as const;
@@ -202,7 +202,10 @@ export const StationRowPart: FC<DataMessagePartProps<RowProps>> = ({ data }: { d
   const visibleTriggers = showAll ? triggers : triggers.slice(0, 2);
   const qualityNotes: QualityNote[] = data.quality ?? [];
   const quality = qualitySummary(qualityNotes);
-  const style: CSSProperties = { order: isPending ? PENDING_ORDER : ROW_ORDER[data.screening ?? ''] ?? 3 };
+  const order = data.screening && data.screening in SCREENING_ORDER
+    ? SCREENING_ORDER[data.screening as Screening] + 1
+    : 3;
+  const style: CSSProperties = { order: isPending ? PENDING_ORDER : order };
 
   return (
     <motion.article

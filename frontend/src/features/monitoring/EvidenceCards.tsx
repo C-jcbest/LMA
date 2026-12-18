@@ -25,24 +25,20 @@ import type { SiteEnvironmentArtifactData, ToolArtifactEnvelopeFor } from '@/typ
 import { useChartColors } from './chartColors';
 import { timelineAskTarget } from './ask-targets';
 import type { ChartSelection } from './TimelineChart';
-import { evidenceNumbers, STATION_MAP_CARD } from './evidence-cards';
+import { STATION_MAP_CARD } from './evidence-cards';
 import {
-  buildSteps,
-  collectStations,
   findConclusions,
   formatDateRange,
   type InvestigationStep,
   type StationEvidence,
 } from './investigation';
-import type { MapStation, ReferenceStation } from './StationMap';
+import { mapContentOf } from './map-content';
 import { validCoordinates } from './coordinates';
 import { useStationInspector } from './StationInspectorContext';
 import {
   buildTimelineOption,
   dailyRainfallWithin,
   displacementBasis,
-  horizontalChange,
-  seriesDuration,
   seriesLabel,
   seriesTitle,
 } from './timeline';
@@ -59,71 +55,6 @@ const CARD_KINDS = new Set(['inspection_brief', 'sensor_reading', 'navr_review',
 export const hasEvidenceCard = (step: InvestigationStep) =>
   step.state === 'complete' && Boolean(step.evidenceId) && step.notice === undefined
   && step.envelope !== undefined && CARD_KINDS.has(step.envelope.kind);
-
-const STATUS_COLOR_TOKENS: Record<string, string> = {
-  需人工复核: '--status-critical',
-  持续关注: '--status-attention',
-  未见明显变化: '--status-normal',
-};
-
-const referenceStationsOf = (stations: readonly StationEvidence[]): ReferenceStation[] => {
-  const evidenceIds = new Set(stations.map((station) => station.uuid ?? station.id));
-  const references = new Map<string, ReferenceStation>();
-  for (const station of stations) {
-    const candidates = [
-      ...station.series.flatMap((item) => item.data.location?.group_stations ?? []),
-      ...station.site.flatMap((item) => item.data.group_stations),
-    ];
-    for (const candidate of candidates) {
-      if (!candidate.station_uuid || evidenceIds.has(candidate.station_uuid) || references.has(candidate.station_uuid)
-          || !validCoordinates(candidate)) {
-        continue;
-      }
-      references.set(candidate.station_uuid, {
-        id: candidate.station_uuid,
-        name: candidate.station_name,
-        stationType: candidate.station_type ?? null,
-        latitude: candidate.latitude,
-        longitude: candidate.longitude,
-      });
-    }
-  }
-  return [...references.values()];
-};
-
-export interface MapContent {
-  stations: MapStation[];
-  references: ReferenceStation[];
-}
-
-export const mapContentOf = (
-  stations: readonly StationEvidence[],
-  conclusionsByStation: ReadonlyMap<string, { status: string; reason: string }>,
-): MapContent => {
-  const located = stations.filter((station) => station.coordinates);
-  if (located.length === 0) {
-    return { stations: [], references: [] };
-  }
-  const mapStations = located.map((station) => {
-    const longest = [...station.series].sort((a, b) => seriesDuration(b.data) - seriesDuration(a.data))[0];
-    const horizontal = longest ? horizontalChange(longest.data) : null;
-    const conclusion = conclusionsByStation.get(station.id);
-    return {
-      id: station.id,
-      name: station.name,
-      stationType: station.stationType ?? null,
-      latitude: station.coordinates!.latitude,
-      longitude: station.coordinates!.longitude,
-      northMillimeters: horizontal?.north ?? null,
-      eastMillimeters: horizontal?.east ?? null,
-      period: horizontal?.period,
-      status: conclusion?.status ?? null,
-      reason: conclusion?.reason ?? null,
-      colorToken: (conclusion && STATUS_COLOR_TOKENS[conclusion.status]) || '--status-unknown',
-    };
-  });
-  return { stations: mapStations, references: referenceStationsOf(located) };
-};
 
 const WhenVisible: FC<{ minHeight: number; children: ReactNode }> = ({ minHeight, children }) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -422,22 +353,12 @@ const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: 
 export const EvidenceCard: FC<{
   cardId: string;
   besideTable: boolean;
-  stations?: StationEvidence[];
-  steps?: InvestigationStep[];
-  numbers?: Map<string, number>;
-}> = ({ cardId, besideTable, stations: passedStations, steps: passedSteps, numbers: passedNumbers }) => {
+  stations: StationEvidence[];
+  steps: InvestigationStep[];
+  numbers: Map<string, number>;
+}> = ({ cardId, besideTable, stations, steps, numbers }) => {
   const messageId = useAuiState((state) => state.message.id);
-  const needsFallbackParts = !(passedStations && passedSteps && passedNumbers);
-  const parts = useAuiState((state) => (needsFallbackParts ? state.message.parts : null));
   const { openStation, openEvidence } = useStationInspector();
-  const fallbackStations = useMemo(() => (passedStations || !parts ? [] : collectStations(parts)), [passedStations, parts]);
-  const stations = passedStations ?? fallbackStations;
-  const fallbackSteps = useMemo(() => (passedSteps || !parts ? [] : buildSteps(parts, stations)), [passedSteps, parts, stations]);
-  const steps = passedSteps ?? fallbackSteps;
-  const numbers = useMemo(
-    () => passedNumbers ?? evidenceNumbers((parts ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n')),
-    [passedNumbers, parts],
-  );
 
   if (cardId === STATION_MAP_CARD) {
     return <StationMapCard stations={stations} onOpenStation={(stationId) => openStation({ messageId, stationId })} />;

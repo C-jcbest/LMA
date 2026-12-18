@@ -11,16 +11,13 @@ import {
   collectStations,
   findConclusions,
   investigationStatusLabel,
-  STATUS_PRIORITY,
+  orderedConclusions,
 } from './investigation';
 import { exportReport } from './report-content';
 import { useStationInspector } from './StationInspectorContext';
 import { StatusDot } from './status';
 
 const PrintReport = lazy(() => import('./PrintReport').then((module) => ({ default: module.PrintReport })));
-
-const orderedStations = (conclusions: ConclusionsArtifactData) =>
-  [...conclusions.stations].sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
 
 const sanitizeFilename = (name: string) =>
   name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -33,7 +30,7 @@ export const ConclusionStatusStrip: FC<{ conclusions: ConclusionsArtifactData }>
 
   return (
     <ul aria-label="测点状态" className="flex flex-wrap gap-1.5">
-      {orderedStations(conclusions).map((item) => {
+      {orderedConclusions(conclusions).map((item) => {
         const label = `${item.station_name} ${investigationStatusLabel(item.status)}`;
         const content = (
           <>
@@ -86,7 +83,7 @@ export const ConclusionsFallback: FC = () => {
   return (
     <section data-slot="conclusions-fallback" aria-label="测点结论">
       <ul className="ms-5 list-disc space-y-1.5 leading-7 marker:text-muted-foreground">
-        {orderedStations(conclusions).map((item) => (
+        {orderedConclusions(conclusions).map((item) => (
           <li key={item.station_uuid} className="wrap-anywhere">
             {item.station_name}（{investigationStatusLabel(item.status)}）：{item.reason}
           </li>

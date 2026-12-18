@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSessionUndo } from "@/components/ui/motion-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useSessionPages, useSessions, type SessionStatusFilter } from '@/features/records/Sessions';
+import { useDebouncedValue, useSessionPages, useSessions, type SessionStatusFilter } from '@/features/records/Sessions';
 import type { Session } from '@/services/api';
 import { DropdownMenu } from 'radix-ui';
 import { investigationStatusLabel } from "@/features/monitoring/investigation";
@@ -68,10 +68,11 @@ function dateBucketLabel(updatedAt: string | undefined, todayKey: string, yester
   return '更早';
 }
 
-export function ThreadList({ variant, statusFilter = 'all', search: controlledSearch, onSearchChange, onNavigate }: {
+export function ThreadList({ variant, statusFilter = 'all', search: controlledSearch, debouncedSearch: controlledDebouncedSearch, onSearchChange, onNavigate }: {
   variant: 'recent' | 'all';
   statusFilter?: SessionStatusFilter;
   search?: string;
+  debouncedSearch?: string;
   onSearchChange?: (next: string) => void;
   onNavigate?: () => void;
 }) {
@@ -80,7 +81,10 @@ export function ThreadList({ variant, statusFilter = 'all', search: controlledSe
   const search = controlledSearch ?? internalSearch;
   const setSearch = onSearchChange ?? setInternalSearch;
   const recent = variant === 'recent';
-  const { records, isError, loading, hasNextPage, fetchNextPage, refetch } = useSessionPages(search.trim(), statusFilter, !recent);
+  const trimmedSearch = search.trim();
+  const fallbackDebounced = useDebouncedValue(controlledDebouncedSearch === undefined ? trimmedSearch : '');
+  const debouncedSearch = controlledDebouncedSearch ?? fallbackDebounced;
+  const { records, isError, loading, hasNextPage, fetchNextPage, refetch } = useSessionPages(debouncedSearch, statusFilter, !recent, trimmedSearch);
   useEffect(() => {
     const button = more.current;
     if (!button || !hasNextPage || loading || isError) return;

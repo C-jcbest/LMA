@@ -92,7 +92,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
   return <Sessions.Provider value={actions}>{children}</Sessions.Provider>;
 }
 
-function useDebouncedValue<T>(value: T, delayMs = 220): T {
+export function useDebouncedValue<T>(value: T, delayMs = 220): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(value), delayMs);
@@ -102,10 +102,14 @@ function useDebouncedValue<T>(value: T, delayMs = 220): T {
 }
 
 const PAGE_SIZE = 20;
-export function useSessionPages(search = '', status: SessionStatusFilter = 'all', enabled = true) {
+export function useSessionPages(
+  query = '',
+  status: SessionStatusFilter = 'all',
+  enabled = true,
+  rawQuery = query,
+) {
   const client = useLmaClient();
   const { pendingIds } = useSessionUndo();
-  const query = useDebouncedValue(search);
   const firstPage = useContext(SessionIndexContext);
   const initialList = !query && status === 'all';
   const initializing = useAuiState((s) => s.threads.isLoading);
@@ -124,12 +128,11 @@ export function useSessionPages(search = '', status: SessionStatusFilter = 'all'
     result.data?.pages.flatMap((page) => page.slice(0, PAGE_SIZE))
       .filter((session) => !session.archived && !pendingIds.has(session.id)) ?? []
   ), [result.data, pendingIds]);
-  return { ...result, records, loading: result.isFetching || query !== search };
+  return { ...result, records, loading: result.isFetching || query !== rawQuery };
 }
 
-export function useSessionCounts(search = '', enabled = true) {
+export function useSessionCounts(query = '', enabled = true) {
   const client = useLmaClient();
-  const query = useDebouncedValue(search);
   const hasEndpoint = typeof client.getSessionCounts === 'function';
   return useQuery({
     queryKey: ['session-counts', query],

@@ -10,6 +10,11 @@ export function chartMillis(value: string): number {
 
 export const chartClock = (millis: number) => clock.format(millis);
 
+export const formatDay = (millis: number) => {
+  const [, month, day] = chartClock(millis).slice(0, 10).split('-');
+  return `${Number(month)}月${Number(day)}日`;
+};
+
 export function chartDay(millis: number) {
   const start = chartMillis(chartClock(millis).slice(0, 10) + 'T00:00:00');
   return { start, end: start + 86400e3 };

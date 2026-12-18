@@ -13,14 +13,6 @@ export function useLmaClient(): LmaClient {
 
 export const FocusStationContext = createContext<((stationName: string | null) => void) | null>(null);
 
-export function useSetFocusStation() {
-  const setFocusStation = useContext(FocusStationContext);
-  if (!setFocusStation) {
-    throw new Error('FocusStationContext is required');
-  }
-  return setFocusStation;
-}
-
 export function useOptionalSetFocusStation() {
   return useContext(FocusStationContext);
 }

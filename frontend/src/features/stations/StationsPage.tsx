@@ -8,7 +8,7 @@ import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useInspection } from '@/features/inspection/InspectionContext';
 import { findingLabel, triggersOf } from '@/features/inspection/findings';
-import { formatMillimeters, largestChange, StatusDot } from '@/features/monitoring/status';
+import { formatMillimeters, largestChange, SCREENING_ORDER, statusColorToken, StatusDot } from '@/features/monitoring/status';
 import { TrendLine } from '@/features/monitoring/TrendLine';
 import type { InspectionStation, Screening, StationDirectoryEntry } from '@/services/api';
 import { Button } from '@/components/ui/button';
@@ -23,13 +23,6 @@ interface StationListItem extends Omit<InspectionStation, 'screening'>, StationD
 }
 
 type Filter = 'all' | 'attention' | 'unavailable' | 'mobile' | 'facility';
-
-const SCREENING_ORDER: Record<Screening, number> = {
-  建议调查: 0,
-  数据不足: 1,
-  暂无法分析: 1,
-  未见明显变化: 2,
-};
 
 const matchesFilter = (station: StationListItem, filter: Filter) => {
   if (filter === 'mobile') return Boolean(station.station_type?.startsWith('移动站'));
@@ -115,13 +108,6 @@ const StationRow: FC<{ station: StationListItem }> = ({ station }) => {
 
 const ALL_GROUPS = '__all__';
 
-const STATUS_COLOR_TOKENS: Record<string, string> = {
-  需人工复核: '--status-critical',
-  建议调查: '--status-attention',
-  持续关注: '--status-attention',
-  未见明显变化: '--status-normal',
-};
-
 function overviewMapStation(station: StationListItem): MapStation | null {
   if (station.latitude === null || station.longitude === null) {
     return null;
@@ -141,7 +127,7 @@ function overviewMapStation(station: StationListItem): MapStation | null {
     period: "90 天水平变化",
     status: status ? investigationStatusLabel(status) : null,
     reason: station.last_conclusion?.reason ?? null,
-    colorToken: (status && STATUS_COLOR_TOKENS[status]) || '--status-unknown',
+    colorToken: statusColorToken(status),
   };
 }
 

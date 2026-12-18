@@ -2,7 +2,7 @@ import { useMemo, useState, type FC } from 'react';
 import { useNavigation } from '@/app/navigation';
 import { ThreadList } from '@/components/assistant-ui/elements/thread-list.aui';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
-import { useSessionCounts, type SessionStatusFilter } from './Sessions';
+import { useDebouncedValue, useSessionCounts, type SessionStatusFilter } from './Sessions';
 
 const BASE_FILTER_OPTIONS: readonly { value: SessionStatusFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -17,7 +17,8 @@ export const RecordsPage: FC = () => {
   const { showConversation } = useNavigation();
   const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
   const [search, setSearch] = useState('');
-  const { data: counts } = useSessionCounts(search.trim());
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const { data: counts } = useSessionCounts(debouncedSearch);
   const filterOptions = useMemo<SegmentedOption[]>(() => (
     BASE_FILTER_OPTIONS.map((option) => ({
       value: option.value,
@@ -43,6 +44,7 @@ export const RecordsPage: FC = () => {
           variant="all"
           statusFilter={statusFilter}
           search={search}
+          debouncedSearch={debouncedSearch}
           onSearchChange={setSearch}
           onNavigate={showConversation}
         />

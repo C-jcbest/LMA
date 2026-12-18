@@ -466,7 +466,7 @@ export const STATUS_PRIORITY: Record<InvestigationStatus, number> = {
 export const investigationStatusLabel = (status: string): string =>
   status === '数据不足' || status === '暂无法分析' ? '数据待核查' : status;
 
-const orderedConclusions = (conclusions: ConclusionsArtifactData) =>
+export const orderedConclusions = (conclusions: ConclusionsArtifactData) =>
   [...conclusions.stations].sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
 
 const hasRetainedEvidence = (step: InvestigationStep | undefined) =>

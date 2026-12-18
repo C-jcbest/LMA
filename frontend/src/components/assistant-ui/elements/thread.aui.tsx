@@ -52,7 +52,6 @@ const messageGroupBy = groupPartByType({
 export type ThreadProps = {
   autoFocus?: boolean | undefined;
   welcome?: ReactNode;
-  overview?: ReactNode;
   placeholder?: string | undefined;
   resultAnchor?: string | undefined;
 };
@@ -110,7 +109,7 @@ const ResultAnchorScroller: FC<{ anchor: string; rootRef: React.RefObject<HTMLDi
   return null;
 };
 
-export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, placeholder = DEFAULT_PLACEHOLDER, resultAnchor: anchorOverride }) => {
+export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, placeholder = DEFAULT_PLACEHOLDER, resultAnchor: anchorOverride }) => {
   const navigation = useNavigation();
   const resultAnchor = anchorOverride ?? navigation.resultAnchor;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -126,7 +125,7 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
         ["--composer-radius" as string]: "var(--radius-xl)",
       }}
     >
-      {resultAnchor && !overview && <ResultAnchorScroller anchor={resultAnchor} rootRef={rootRef} />}
+      {resultAnchor && <ResultAnchorScroller anchor={resultAnchor} rootRef={rootRef} />}
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         scrollToBottomOnInitialize={!resultAnchor}
@@ -137,16 +136,14 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
         <div
           className="mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-6 sm:px-6 sm:pt-8"
         >
-          {overview}
-          {!overview && <AuiIf condition={isNewChatView}>{welcome}</AuiIf>}
-          {!overview && <AuiIf condition={isHistoryLoadingView}>
+          <AuiIf condition={isNewChatView}>{welcome}</AuiIf>
+          <AuiIf condition={isHistoryLoadingView}>
             <ThreadHistorySkeleton />
-          </AuiIf>}
+          </AuiIf>
 
           <div
             data-slot="aui_message-group"
-            hidden={Boolean(overview)}
-            className={overview ? 'hidden' : 'mb-10 flex flex-col gap-y-8 empty:hidden'}
+            className="mb-10 flex flex-col gap-y-8 empty:hidden"
           >
             <ThreadPrimitive.Messages components={{ Message: ThreadMessage, EditComposer }} />
           </div>
@@ -158,7 +155,7 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
               "before:from-background before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t",
             )}
           >
-            {!overview && <ThreadScrollToBottom />}
+            <ThreadScrollToBottom />
             <RecoveryNotice />
             <Composer autoFocus={autoFocus} placeholder={placeholder} />
           </ThreadPrimitive.ViewportFooter>

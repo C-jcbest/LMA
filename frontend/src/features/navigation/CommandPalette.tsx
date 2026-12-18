@@ -1,4 +1,4 @@
-import { useSessionPages } from '@/features/records/Sessions';
+import { useDebouncedValue, useSessionPages } from '@/features/records/Sessions';
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import { useAui } from '@assistant-ui/react';
 import { useQuery } from '@tanstack/react-query';
@@ -39,7 +39,9 @@ export const CommandPalette: FC<{
   const { latest } = useInspection();
   const { resolvedTheme, setPreference } = useTheme();
   const [query, setQuery] = useState('');
-  const { records } = useSessionPages(query.trim(), 'all', open);
+  const trimmedQuery = query.trim();
+  const debouncedQuery = useDebouncedValue(trimmedQuery);
+  const { records } = useSessionPages(debouncedQuery, 'all', open, trimmedQuery);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 

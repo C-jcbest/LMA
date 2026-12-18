@@ -136,7 +136,7 @@ const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onFullStart, onSto
   );
 };
 
-const ScopedInspectionBody: FC<{ compact?: boolean; onFullStart?: () => void }> = ({ compact = false, onFullStart }) => {
+const ScopedInspectionBody: FC<{ onFullStart?: () => void }> = ({ onFullStart }) => {
   const client = useContext(LmaClientContext)!;
   const queryClient = useQueryClient();
   const aui = useAui();
@@ -210,13 +210,7 @@ const ScopedInspectionBody: FC<{ compact?: boolean; onFullStart?: () => void }> 
   }, [aui, currentId, isLoading, pendingStart]);
 
   return (
-    <div className={cn('@container mx-auto w-full max-w-208', compact ? 'px-5 pb-8 pt-2 sm:px-6' : 'px-4 pt-6 pb-10 sm:px-6 sm:pt-8')}>
-      {!compact && (
-        <div className="mb-5">
-          <h1 className="text-2xl font-semibold tracking-tight">按范围巡检</h1>
-
-        </div>
-      )}
+    <div className="@container mx-auto w-full max-w-208 px-5 pb-8 pt-2 sm:px-6">
 
       <div>
         {scopes.isError && <p role="alert" className="text-sm text-muted-foreground">测点列表尚未载入。</p>}
@@ -288,7 +282,7 @@ export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boo
         </SheetHeader>
         <AuiProvider extends={null} config={AuiConfig({})}>
           <LabRuntimeProvider client={client}>
-            <ScopedInspectionBody compact onFullStart={() => {
+            <ScopedInspectionBody onFullStart={() => {
               handleOpenChange(false);
               start();
             }} />
@@ -296,21 +290,5 @@ export const ScopedInspectionSheet: FC<{ open: boolean; onOpenChange: (open: boo
         </AuiProvider>
       </SheetContent>
     </Sheet>
-  );
-};
-
-export const InspectionLabPage: FC = () => {
-  const client = useContext(LmaClientContext);
-  if (!client) {
-    return null;
-  }
-  return (
-    <section aria-label="专项巡检" className="h-full overflow-y-auto [scrollbar-gutter:stable]">
-      <AuiProvider extends={null} config={AuiConfig({})}>
-        <LabRuntimeProvider client={client}>
-          <ScopedInspectionBody />
-        </LabRuntimeProvider>
-      </AuiProvider>
-    </section>
   );
 };

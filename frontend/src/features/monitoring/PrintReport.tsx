@@ -9,7 +9,7 @@ import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent } 
 import { SVGRenderer } from 'echarts/renderers';
 import { Streamdown } from 'streamdown';
 import type { GnssArtifactData, ToolArtifactEnvelope } from '@/types/envelope';
-import { mapContentOf } from './EvidenceCards';
+import { mapContentOf } from './map-content';
 import {
   investigationStatusLabel,
   type InvestigationStep,

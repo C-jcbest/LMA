@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapContentOf } from '../src/features/monitoring/EvidenceCards';
+import { mapContentOf } from '../src/features/monitoring/map-content';
 import type { StationEvidence } from '../src/features/monitoring/investigation';
 import { azimuthOf, createMapMarker, placeMapMarkerLabels, setDisplacementArrow } from '../src/features/monitoring/map-markers';
 import type { GnssArtifactData, SiteEnvironmentArtifactData } from '../src/types/envelope';
