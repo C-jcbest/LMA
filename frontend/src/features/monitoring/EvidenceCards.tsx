@@ -2,7 +2,19 @@ import { ReviewFigures } from './ReviewFigures';
 import { InspectionDownloads } from '../lab/InspectionDownloads';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useAuiState } from '@assistant-ui/react';
-import { ChevronDownIcon, MapPinIcon, Maximize2Icon } from 'lucide-react';
+import {
+  ActivityIcon,
+  CalculatorIcon,
+  ChevronDownIcon,
+  ClipboardListIcon,
+  CloudRainIcon,
+  GaugeIcon,
+  MapPinIcon,
+  Maximize2Icon,
+  MountainIcon,
+  TrendingUpIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import { cn } from 'cn';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
@@ -139,6 +151,7 @@ const WhenVisible: FC<{ minHeight: number; children: ReactNode }> = ({ minHeight
 interface CardShellProps {
   title: string;
   meta?: string;
+  icon?: LucideIcon;
   onOpen?: () => void;
   defaultExpanded?: boolean;
   flush?: boolean;
@@ -195,15 +208,16 @@ const CompactSiteSummary: FC<{ environment: SiteEnvironmentArtifactData; onOpenM
   );
 };
 
-const CardShell: FC<CardShellProps> = ({ title, meta, onOpen, children, defaultExpanded = true, flush = false }) => {
+const CardShell: FC<CardShellProps> = ({ title, meta, icon: Icon, onOpen, children, defaultExpanded = true, flush = false }) => {
   const [isOpen, setIsOpen] = useState(defaultExpanded);
   return (
     <Collapsible asChild open={isOpen} onOpenChange={setIsOpen}>
     <figure data-slot="evidence-card" className={cn('evidence-card not-prose', flush && 'evidence-card--flush')}>
-      <figcaption className={cn('flex items-center gap-1', flush ? 'px-3 py-0.5' : '-me-1.5')}>
+      <figcaption className={cn('flex items-center gap-1', flush ? 'px-3 py-0.5' : '-me-1')}>
         <CollapsibleTrigger className="group/card flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+          {Icon && <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 py-0.5">
-            <span className="break-words text-sm font-medium">{title}</span>
+            <span className="break-words text-sm font-medium text-foreground">{title}</span>
             {meta && <span className="text-xs text-muted-foreground tabular-nums">{meta}</span>}
           </span>
           <ChevronDownIcon
@@ -218,7 +232,7 @@ const CardShell: FC<CardShellProps> = ({ title, meta, onOpen, children, defaultE
           </button>
         )}
       </figcaption>
-      <CollapsibleContent className={flush ? 'border-t border-border/60' : 'pt-1.5'}>{children}</CollapsibleContent>
+      <CollapsibleContent className={flush ? 'border-t border-border/60' : 'pt-2'}>{children}</CollapsibleContent>
     </figure>
     </Collapsible>
   );
@@ -291,13 +305,13 @@ const StepCard: FC<{
     case 'gnss_series': {
       if (envelope.data.comparisons?.common_period) {
         return (
-          <CardShell title={seriesTitle(envelope.data)} meta={seriesLabel(envelope.data)} onOpen={onOpen} defaultExpanded={defaultExpanded}>
+          <CardShell icon={ActivityIcon} title={seriesTitle(envelope.data)} meta={seriesLabel(envelope.data)} onOpen={onOpen} defaultExpanded={defaultExpanded}>
             <CommonPeriodChanges data={envelope.data} />
           </CardShell>
         );
       }
       return (
-        <CardShell title={seriesTitle(envelope.data)} meta={`${seriesLabel(envelope.data)}${displacementBasis(envelope.data) === 'fixed' ? '' : ' · 窗口内变化'}`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
+        <CardShell icon={ActivityIcon} title={seriesTitle(envelope.data)} meta={`${seriesLabel(envelope.data)}${displacementBasis(envelope.data) === 'fixed' ? '' : ' · 窗口内变化'}`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
           {station ? <SeriesChart station={station} envelope={envelope} viewKey={step.toolCallId} /> : null}
         </CardShell>
       );
@@ -306,7 +320,7 @@ const StepCard: FC<{
       const data = envelope.data;
       const periods = data.intervals.length ? data.intervals.join('、') : '未识别出可确认的活动区间';
       return (
-        <CardShell title={data.station_name + ' · 长期形变'} meta={data.origin ? '自 ' + data.origin : '观测不足'} defaultExpanded={defaultExpanded}>
+        <CardShell icon={TrendingUpIcon} title={data.station_name + ' · 长期形变'} meta={data.origin ? '自 ' + data.origin : '观测不足'} defaultExpanded={defaultExpanded}>
           {data.state !== 'insufficient' && <p className="text-sm font-medium">{periods}</p>}
           <ReviewFigures review={data} />
           {data.candidates.map((item, i) => (
@@ -322,7 +336,7 @@ const StepCard: FC<{
     case 'inspection_brief': {
       const data = envelope.data;
       return (
-        <CardShell title={data.label} meta={data.total + ' 个测点 · ' + data.attention + ' 个建议调查'} defaultExpanded={defaultExpanded}>
+        <CardShell icon={ClipboardListIcon} title={data.label} meta={data.total + ' 个测点 · ' + data.attention + ' 个建议调查'} defaultExpanded={defaultExpanded}>
           {data.rows.filter((row) => row.screening === '建议调查').map((row, i) => (
             <p key={i}>{row.station_name}　{row.screening}</p>
           ))}
@@ -333,20 +347,21 @@ const StepCard: FC<{
     case 'sensor_reading': {
       const data = envelope.data;
       return (
-        <CardShell title={data.station_name} meta={data.observed_at} defaultExpanded={defaultExpanded}>
+        <CardShell icon={GaugeIcon} title={data.station_name} meta={data.observed_at} defaultExpanded={defaultExpanded}>
           {data.metric}　{data.value} {data.unit}
         </CardShell>
       );
     }
     case 'computation':
       return (
-        <CardShell title={envelope.data.description} meta="计算结果" onOpen={onOpen} defaultExpanded={defaultExpanded}>
+        <CardShell icon={CalculatorIcon} title={envelope.data.description} meta="计算结果" onOpen={onOpen} defaultExpanded={defaultExpanded}>
           <ComputationResultView data={envelope.data} />
         </CardShell>
       );
     case 'weather':
       return (
         <CardShell
+          icon={CloudRainIcon}
           title={`${envelope.data.location.station_name ?? ''} 同期天气`.trim()}
           meta={formatDateRange(envelope.data.query.history_start_date, envelope.data.query.history_end_date)}
           onOpen={onOpen}
@@ -357,7 +372,7 @@ const StepCard: FC<{
       );
     case 'site_environment':
       return (
-        <CardShell title={`${envelope.data.center_station.station_name} 场地环境`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
+        <CardShell icon={MountainIcon} title={`${envelope.data.center_station.station_name} 场地环境`} onOpen={onOpen} defaultExpanded={defaultExpanded}>
           {hasStationMap ? (
             <CompactSiteSummary environment={envelope.data} onOpenMap={onOpen} />
           ) : (
@@ -385,6 +400,7 @@ const StationMapCard: FC<{ stations: readonly StationEvidence[]; onOpenStation: 
   }
   return (
     <CardShell
+      icon={MapPinIcon}
       title="测点位置"
       defaultExpanded={false}
       meta="各站最长窗口的水平变化"

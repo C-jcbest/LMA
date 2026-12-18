@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAui, useAuiEvent, useAuiState } from '@assistant-ui/react';
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { SessionIndexContext } from '@/app/providers/AssistantProvider';
 import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { useSessionUndo } from '@/components/ui/motion-primitives';
@@ -40,6 +40,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => {
     void cache.invalidateQueries({ queryKey: ['sessions'] });
+    void cache.invalidateQueries({ queryKey: ['session-counts'] });
     void cache.invalidateQueries({ queryKey: ['station-records'] });
     void cache.invalidateQueries({ queryKey: ['investigation-suggestions'] });
     reload();
@@ -104,13 +105,23 @@ export function useSessionPages(search = '', status: SessionStatusFilter = 'all'
     initialData: initialList && firstPage.size ? {
       pages: [[...firstPage.values()].slice(0, PAGE_SIZE + 1)], pageParams: [0],
     } : undefined,
+    placeholderData: keepPreviousData,
     getNextPageParam: (lastPage, pages) => lastPage.length > PAGE_SIZE ? pages.length * PAGE_SIZE : undefined,
     enabled: enabled && !(initialList && initializing),
   });
-  const records = useMemo(() => {
-    if (query !== search) return [];
-    return result.data?.pages.flatMap((page) => page.slice(0, PAGE_SIZE))
-      .filter((session) => !session.archived && !pendingIds.has(session.id)) ?? [];
-  }, [result.data, pendingIds, query, search]);
+  const records = useMemo(() => (
+    result.data?.pages.flatMap((page) => page.slice(0, PAGE_SIZE))
+      .filter((session) => !session.archived && !pendingIds.has(session.id)) ?? []
+  ), [result.data, pendingIds]);
   return { ...result, records, loading: result.isFetching || query !== search };
+}
+
+export function useSessionCounts(enabled = true) {
+  const client = useLmaClient();
+  const hasEndpoint = typeof client.getSessionCounts === 'function';
+  return useQuery({
+    queryKey: ['session-counts'],
+    queryFn: ({ signal }) => client.getSessionCounts(signal),
+    enabled: enabled && hasEndpoint,
+  });
 }

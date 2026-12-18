@@ -259,8 +259,16 @@ export const InvestigationProcess: FC = () => {
     headlineState = 'failed';
   }
 
+  const hasAnswerBelow = !isRunning && firstAnswerTextIndex >= 0;
+
   return (
-    <div data-slot="investigation" className="investigation-process mb-3 flex flex-col gap-2">
+    <div
+      data-slot="investigation"
+      className={cn(
+        'investigation-process mb-3 flex flex-col gap-2',
+        hasAnswerBelow && 'mb-4 border-b border-border/50 pb-3',
+      )}
+    >
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger className="group/process flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-start text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <StepIcon state={headlineState} />

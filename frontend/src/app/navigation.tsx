@@ -91,10 +91,8 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     showConversation: (resultAnchor) => navigate({ page: 'conversation', stationUuid: null, resultAnchor }),
     startConversation: async (draft) => {
       await aui.threads().switchToNewThread();
-      if (draft) {
-        const composer = aui.composer();
-        const existing = composer.getState().text;
-        composer.setText(existing.trim() ? existing + '\n' + draft : draft);
+      if (draft !== undefined) {
+        aui.composer().setText(draft);
       }
       navigate({ page: 'conversation', stationUuid: null });
     },

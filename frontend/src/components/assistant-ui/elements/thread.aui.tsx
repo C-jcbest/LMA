@@ -124,7 +124,7 @@ export const Thread: FC<ThreadProps> = ({ autoFocus = true, welcome, overview, p
         resultAnchor && "[&_[data-message-id]]:[content-visibility:visible]",
       )}
       style={{
-        ["--thread-max-width" as string]: "52rem",
+        ["--thread-max-width" as string]: "48rem",
         ["--composer-radius" as string]: "var(--radius-xl)",
       }}
     >
@@ -356,7 +356,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="assistant-answer text-foreground min-w-0 px-1 text-reading wrap-anywhere sm:px-2"
+        className="assistant-answer text-foreground min-w-0 px-1 text-reading tabular-nums wrap-anywhere sm:px-2"
       >
         <InvestigationProcess />
         <MessagePrimitive.GroupedParts groupBy={messageGroupBy}>

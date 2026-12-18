@@ -96,7 +96,7 @@ const ScopePicker: FC<ScopePickerProps> = ({ groups, onStart, onFullStart, onSto
         <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
           <input type="checkbox" className="size-4 accent-foreground" checked={includeVisual}
             onChange={(event) => setIncludeVisual(event.target.checked)} />
-          加入视觉初判
+          加入视觉初判（支持导出报告）
         </label>
       )}
       {kind === 'group' && (

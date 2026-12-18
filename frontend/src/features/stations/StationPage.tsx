@@ -26,7 +26,8 @@ import { WindowMetrics } from '@/features/monitoring/StationInspector';
 import { chartClock, chartDay, chartMillis } from '@/features/monitoring/chart-time';
 import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
 import { StatusDot } from '@/features/monitoring/status';
-import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, compareStations, type DailyRainfall, type ComparisonMetric, type StationComparison } from '@/features/monitoring/timeline';
+import { buildTimelineOption, displacementBasis, displacementBasisLabel, formatChartTime, compareStations, referenceOf, type DailyRainfall, type ComparisonMetric, type StationComparison } from '@/features/monitoring/timeline';
+import { formatSigned } from '@/features/monitoring/format';
 import { RainEvents } from '@/features/monitoring/RainEvents';
 import type { MapStation, ReferenceStation } from '@/features/monitoring/StationMap';
 import type { ChartRange, ChartSelection } from '@/features/monitoring/TimelineChart';
@@ -365,16 +366,32 @@ function StationWindowContext({ data, comparison, enabled }: {
   const loading = useConversationLoading();
   const thread = useAuiState((s) => s.threads.mainThreadId);
   const started = useAuiState((s) => s.thread.messages.length > 0);
-  const lastAuto = useRef<AskTarget[]>([]);
+  const composerTargets = useAuiState((s) => askTargetsOfRunConfig(s.composer.runConfig));
+  const lastAuto = useRef<{ key: string; targets: AskTarget[] } | null>(null);
+  const dismissedKey = useRef<string | null>(null);
+
+  const targets = useMemo(() => (data?.points.length ? windowTargets(data, comparison) : []), [data, comparison]);
+  const targetKey = useMemo(
+    () => targets.map((t) => `${t.stationUuid ?? t.stationName}:${t.axis ?? ''}:${t.start}:${t.end}`).join('|'),
+    [targets],
+  );
+
   useEffect(() => {
-    if (!enabled || loading || started || !data?.points.length) return;
+    if (lastAuto.current && lastAuto.current.key === targetKey && composerTargets.length === 0) {
+      dismissedKey.current = targetKey;
+    }
+  }, [composerTargets.length, targetKey]);
+
+  useEffect(() => {
+    if (!enabled || loading || started || !targets.length) return;
+    if (dismissedKey.current === targetKey) return;
     const current = askTargetsOfRunConfig(aui.composer().getState().runConfig);
     // 用户框选或引用的范围优先于自动带入的窗口。
-    if (current.some((target) => !lastAuto.current.includes(target))) return;
-    const targets = windowTargets(data, comparison);
-    lastAuto.current = targets;
+    if (current.some((target) => !(lastAuto.current?.targets.includes(target)))) return;
+    if (lastAuto.current?.key === targetKey && current.length === targets.length) return;
+    lastAuto.current = { key: targetKey, targets };
     setAskTargets(aui, targets);
-  }, [aui, thread, data, enabled, comparison, loading, started]);
+  }, [aui, thread, targets, targetKey, enabled, loading, started]);
   return null;
 }
 
@@ -477,24 +494,44 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
   const nextSibling = siblingIndex >= 0 && siblingIndex < siblingOrder.length - 1 ? siblingOrder[siblingIndex + 1] : undefined;
   const candidates = directory.filter((station) =>
     station.station_uuid !== stationUuid && station.station_type?.startsWith('移动站'));
+  const statusByStation = useMemo(
+    () => new Map((latest?.stations ?? []).map((item) => [item.station_uuid, item.screening])),
+    [latest?.stations],
+  );
+  const chartColors = useChartColors();
+  const comparisonPalette = [chartColors.primary, chartColors.north, chartColors.east, chartColors.up];
   const peerQueries = useQueries({
     queries: selected.map((id) => ({
       queryKey: ['station-timeline', id, timeWindow],
       queryFn: ({ signal }: { signal: AbortSignal }) => client.getStationTimeline(id, timeWindow, signal),
       retry: retryStationRequest,
+      placeholderData: keepPreviousData,
     })),
   });
-  const isPeersLoading = peerQueries.some((query) => query.isPending);
+  const isPeersLoading = peerQueries.some((query) => query.isPending || query.isPlaceholderData);
   const unavailable = selected.filter((_, index) => {
     const result = peerQueries[index]!;
     return result.isError || (!result.isPending && !result.data?.series);
   });
   const peerDataKey = peerQueries.map((query, index) => selected[index] + ':' + query.dataUpdatedAt + query.status).join();
+  const loadedPeerSeries = useMemo(
+    () => peerQueries.flatMap((query) => (query.data?.series ? [query.data.series] : [])),
+    [peerDataKey],
+  );
   const comparison = useMemo(() => {
     const data = timeline?.series;
-    if (!data || isSwitchingWindow || selected.length === 0 || isPeersLoading || unavailable.length) return;
-    return compareStations([data, ...peerQueries.map((query) => query.data!.series!)], metric);
-  }, [timeline, isSwitchingWindow, selected, isPeersLoading, peerDataKey, metric]);
+    if (!data || isSwitchingWindow || selected.length === 0 || loadedPeerSeries.length === 0) return;
+    return compareStations([data, ...loadedPeerSeries], metric);
+  }, [timeline, isSwitchingWindow, selected, loadedPeerSeries, metric]);
+  const missingFixedRefNames = useMemo(() => {
+    if (metric !== 'fixed' || !timeline?.series || loadedPeerSeries.length === 0) return [];
+    return [timeline.series, ...loadedPeerSeries]
+      .filter((item) => {
+        const ref = referenceOf(item);
+        return ref.n === null || ref.e === null;
+      })
+      .map((item) => item.station_name);
+  }, [metric, timeline?.series, loadedPeerSeries]);
 
   const inspection = latest?.stations.find((station) => station.station_uuid === stationUuid);
   const dateOf = (time: string) => chartClock(chartMillis(time)).slice(0, 10);
@@ -633,7 +670,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               >自定义</Button>
             </div>
             {self && candidates.length > 0 && (
-              <ComparePicker station={self} options={candidates} selected={selected} onChange={setSelected} />
+              <ComparePicker station={self} options={candidates} selected={selected} statusByStation={statusByStation} onChange={setSelected} />
             )}
             {selected.length > 0 && (
               <select aria-label="对比指标" value={metric} className="h-8 rounded-lg border bg-background px-2 text-sm"
@@ -713,7 +750,7 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               )}
               {unavailable.length > 0 && (
                 <p role="alert" className="text-sm text-destructive">
-                  {unavailable.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 未能载入，当前仅显示本站。
+                  {unavailable.map((id) => candidates.find((item) => item.station_uuid === id)?.station_name).join('、')} 未能载入，{loadedPeerSeries.length > 0 ? '当前对比其余已载入测点。' : '当前仅显示本站。'}
                   <Button size="sm" variant="link" onClick={() => {
                     for (const query of peerQueries) {
                       if (query.isError) void query.refetch();
@@ -723,19 +760,36 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
               )}
               {comparison && !comparison.lines.length && (
                 <p role="status" className="text-sm text-muted-foreground">
-                  {comparison.times.length < 2 ? '共同有效观测不足两个时刻' : '缺少固定参考坐标'}，当前仅显示本站。
+                  {comparison.times.length < 2
+                    ? '共同有效观测不足两个时刻，当前仅显示本站。'
+                    : `${missingFixedRefNames.length > 0 ? missingFixedRefNames.join('、') : '部分测点'} 缺少固定参考坐标，请切换为相对变化指标。`}
                 </p>
               )}
               {comparison?.lines.length ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-muted-foreground">共同观测 {comparison.times.length} 次 · {comparison.times[0]} 至 {comparison.times.at(-1)}</p>
-                  <dl className="flex flex-wrap gap-x-8 gap-y-2">
-                    {comparison.lines.map((line) => (
-                      <div key={line.id}>
-                        <dt className="text-sm text-muted-foreground">{line.name}</dt>
-                        <dd className="text-xl font-medium tabular-nums">{line.values.at(-1)!.toFixed(1)} <span className="text-sm text-muted-foreground">mm</span></dd>
-                      </div>
-                    ))}
+                  <p className="text-xs text-muted-foreground tabular-nums">共同观测 {comparison.times.length} 次 · {comparison.times[0]} 至 {comparison.times.at(-1)}</p>
+                  <dl className="flex flex-wrap gap-x-8 gap-y-2.5">
+                    {comparison.lines.map((line, index) => {
+                      const latestValue = line.values.at(-1)!;
+                      const formatted = metric === 'horizontal' || metric === 'fixed'
+                        ? latestValue.toFixed(1)
+                        : formatSigned(latestValue, 1);
+                      return (
+                        <div key={line.id}>
+                          <dt className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            <span
+                              aria-hidden
+                              className="size-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: comparisonPalette[index] ?? chartColors.peer }}
+                            />
+                            <span>{line.name}</span>
+                          </dt>
+                          <dd className="mt-0.5 text-xl font-medium tabular-nums">
+                            {formatted} <span className="text-sm font-normal text-muted-foreground">mm</span>
+                          </dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                 </div>
               ) : <WindowMetrics data={timeline.series} />}
@@ -809,7 +863,15 @@ export const StationPage: FC<{ stationUuid: string; active: boolean; onRunningCh
         autoFocus={false}
         resultAnchor={recordAnchor}
         placeholder={stationName ? `问问 ${stationName}…` : undefined}
-        welcome={series?.points.length ? <StationAsk comparing={Boolean(comparison?.lines.length)} /> : null}
+        welcome={series?.points.length ? <StationAsk comparing={Boolean(comparison?.lines.length)} /> : (
+          timeline && !timeline.series ? (
+            <div className="aui-thread-welcome-root py-5">
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                该测点为基准站或中继站，无移动站位移序列；可直接询问站点概况或同组移动站情况。
+              </p>
+            </div>
+          ) : null
+        )}
       />
     </aside>
   );

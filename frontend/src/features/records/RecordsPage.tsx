@@ -1,8 +1,8 @@
-import { useState, type FC } from 'react';
+import { useMemo, useState, type FC } from 'react';
 import { useNavigation } from '@/app/navigation';
 import { ThreadList } from '@/components/assistant-ui/elements/thread-list.aui';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
-import type { SessionStatusFilter } from './Sessions';
+import { useSessionCounts, type SessionStatusFilter } from './Sessions';
 
 const BASE_FILTER_OPTIONS: readonly { value: SessionStatusFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -16,6 +16,14 @@ const BASE_FILTER_OPTIONS: readonly { value: SessionStatusFilter; label: string 
 export const RecordsPage: FC = () => {
   const { showConversation } = useNavigation();
   const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
+  const { data: counts } = useSessionCounts();
+  const filterOptions = useMemo<SegmentedOption[]>(() => (
+    BASE_FILTER_OPTIONS.map((option) => ({
+      value: option.value,
+      label: option.label,
+      count: counts ? counts[option.value] : undefined,
+    }))
+  ), [counts]);
   return (
     <section aria-label="调查记录" className="page-column flex h-full flex-col">
       <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
@@ -23,7 +31,7 @@ export const RecordsPage: FC = () => {
         <div className="max-w-full overflow-x-auto">
           <Segmented
             label="结论状态筛选"
-            options={BASE_FILTER_OPTIONS}
+            options={filterOptions}
             value={statusFilter}
             onValueChange={(next) => setStatusFilter(next as SessionStatusFilter)}
           />

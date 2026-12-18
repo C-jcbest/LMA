@@ -12,7 +12,7 @@ def build_context_usage(usage_metadata: dict, *, max_input_tokens: int, model: s
         return None
     return {
         "input_tokens": input_tokens,
-        "cache_read_tokens": _token_count(usage_metadata.get("input_token_details", {}).get("cache_read")),
+        "cache_read_tokens": _token_count((usage_metadata.get("input_token_details") or {}).get("cache_read")),
         "output_tokens": _token_count(usage_metadata.get("output_tokens")),
         "total_tokens": _token_count(usage_metadata.get("total_tokens")),
         "max_input_tokens": max_input_tokens,

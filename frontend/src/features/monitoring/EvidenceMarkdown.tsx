@@ -77,6 +77,32 @@ const cardReferenceOfParagraph = (children: ReactNode): CardReference | null => 
   return cardReferenceFromHref(nodes[0].props.href);
 };
 
+const plainTextOf = (node: ReactNode): string => {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(plainTextOf).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return plainTextOf(node.props.children);
+  return '';
+};
+
+const isStandaloneSubheading = (children: ReactNode): boolean => {
+  const significant = Children.toArray(children).filter(
+    (node) => !(typeof node === 'string' && !node.trim()),
+  );
+  if (significant.length === 0) return false;
+  const first = significant[0];
+  if (!isValidElement<{ children?: ReactNode }>(first)) return false;
+  // Streamdown renders **...** via defaultComponents.strong (function component or 'strong' tag)
+  const isStrong = first.type === 'strong'
+    || (typeof first.type === 'function' && (first.type.name === 'strong' || (first.props as { className?: string }).className?.includes('aui-md-strong')));
+  if (!isStrong) return false;
+  const restAreCitations = significant.slice(1).every(
+    (node) => isValidElement<{ href?: string }>(node) && typeof node.props.href === 'string' && node.props.href.startsWith('#evidence-'),
+  );
+  if (!restAreCitations) return false;
+  const text = plainTextOf(first.props.children).trim();
+  return text.length > 0 && text.length <= 42 && !/[。！？!?]$/.test(text);
+};
+
 const Paragraph: FC<ComponentProps<'p'>> = ({ className, children, ...props }) => {
   const { stations, steps, numbers } = useContext(EvidenceContext);
   const card = cardReferenceOfParagraph(children);
@@ -91,7 +117,20 @@ const Paragraph: FC<ComponentProps<'p'>> = ({ className, children, ...props }) =
       />
     );
   }
-  return <p className={cn('aui-md-p my-4 leading-7 first:mt-0 last:mb-0', className)} {...props}>{children}</p>;
+  const subheading = isStandaloneSubheading(children);
+  return (
+    <p
+      className={cn(
+        subheading
+          ? 'aui-md-subheading mt-6 mb-2 text-base leading-snug font-semibold tracking-tight text-foreground first:mt-0 last:mb-0'
+          : 'aui-md-p my-3 leading-7 text-foreground/90 first:mt-0 last:mb-0',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </p>
+  );
 };
 
 const components = { a: EvidenceLink, p: Paragraph };

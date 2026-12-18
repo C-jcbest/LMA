@@ -132,6 +132,15 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
     queryFn: ({ signal }) => client!.listStations(signal),
     enabled: Boolean(client),
   });
+  const labInspectionsQuery = useQuery({
+    queryKey: ['lab-inspections'],
+    queryFn: ({ signal }) => client!.listLabInspections(signal),
+    enabled: Boolean(client && typeof client.listLabInspections === 'function'),
+    refetchInterval: (query) => (
+      query.state.data?.some((item) => item.status === 'running') ? 3000 : false
+    ),
+  });
+  const runningLab = labInspectionsQuery.data?.find((item) => item.status === 'running');
   const { latest, isLoading, hasLoadError, isStarting, isCancelling, hasStartError, reload, start, cancel } = useInspection();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -169,6 +178,8 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
   let startLabel = '巡检';
   if (latest?.running) {
     startLabel = `巡检中 ${latest.running.completed_stations}/${latest.running.total_stations}`;
+  } else if (runningLab) {
+    startLabel = `${runningLab.label || '范围巡检'}中 · 查看`;
   }
 
   let headline = <>今日巡检</>;
@@ -211,7 +222,7 @@ export const TodayAttention: FC<{ onOpenScopedInspection?: () => void }> = ({ on
             onClick={onOpenScopedInspection ?? start}
             className="min-h-9 rounded-full px-4"
           >
-            <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting) && 'animate-spin')} aria-hidden />
+            <RefreshCwIcon className={cn('size-3.5', (isRunning || isStarting || Boolean(runningLab)) && 'animate-spin')} aria-hidden />
             {startLabel}
           </Button>
           {isRunning && (

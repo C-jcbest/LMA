@@ -221,6 +221,10 @@ export class LmaClient {
     return (await this.request(`/sessions?${query}`, { signal })).json();
   }
 
+  async getSessionCounts(signal?: AbortSignal): Promise<Record<string, number>> {
+    return (await this.request('/sessions/counts', { signal })).json();
+  }
+
   async createSession(stationUuid?: string): Promise<Session> {
     return (await this.request('/sessions', { method: 'POST', body: JSON.stringify({ name: '新会话', station_uuid: stationUuid }) })).json();
   }

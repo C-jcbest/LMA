@@ -156,3 +156,30 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         while not recovered_catchup.empty():
             recovered_events.append(recovered_catchup.get_nowait())
         self.assertFalse(any(item["event"] == "custom" for item in recovered_events))
+
+    def test_publish_message_and_context_usage_handle_null_input_token_details(self):
+        from app.agent.context import build_context_usage
+
+        run = ActiveRun(id="null-details")
+        chunk = AIMessageChunk.model_construct(
+            id="c",
+            content="ok",
+            additional_kwargs={},
+            response_metadata={},
+            tool_calls=[],
+            invalid_tool_calls=[],
+            tool_call_chunks=[],
+            usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150, "input_token_details": None},
+        )
+        run.publish_message(chunk, {})
+        self.assertEqual(run._tokens["input_tokens"], 120)
+        self.assertEqual(run._tokens["output_tokens"], 30)
+        self.assertNotIn("cache_read_tokens", run._tokens)
+
+        usage = build_context_usage(
+            {"input_tokens": 120, "output_tokens": 30, "total_tokens": 150, "input_token_details": None},
+            max_input_tokens=1000,
+            model="deepseek-flash",
+        )
+        self.assertIsNotNone(usage)
+        self.assertIsNone(usage["cache_read_tokens"])

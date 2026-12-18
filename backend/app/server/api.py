@@ -196,13 +196,14 @@ class ActiveRun:
         self._received += 1
         if isinstance(message, AIMessage) and message.usage_metadata:
             usage = message.usage_metadata
+            details = usage.get("input_token_details")
             counts = {
                 "input_tokens": usage.get("input_tokens"),
                 "output_tokens": usage.get("output_tokens"),
-                "cache_read_tokens": usage.get("input_token_details", {}).get("cache_read"),
+                "cache_read_tokens": details.get("cache_read") if isinstance(details, dict) else None,
             }
             for name, count in counts.items():
-                if isinstance(count, int):
+                if isinstance(count, int) and not isinstance(count, bool):
                     self._tokens[name] = self._tokens.get(name, 0) + count
         self._retrying = False
         node = metadata.get("langgraph_node")
@@ -547,6 +548,10 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         status: Literal["none", "需人工复核", "持续关注", "数据待核查", "未见明显变化"] | None = None,
     ):
         return await app.state.storage.list(limit, offset, station_uuid, search, status)
+
+    @app.get("/sessions/counts")
+    async def session_counts():
+        return await app.state.storage.session_status_counts()
 
     @app.post("/sessions", status_code=201)
     async def create_session(body: SessionCreate):

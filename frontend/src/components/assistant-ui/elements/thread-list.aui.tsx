@@ -21,7 +21,7 @@ import {
   TrashIcon,
 } from "lucide-react";
 import { SessionIndexContext } from "@/app/providers/AssistantProvider";
-import { forwardRef, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type FC } from 'react';
+import { forwardRef, Fragment, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type FC } from 'react';
 
 export const ThreadListLoadError: FC = () => {
   const aui = useAui();
@@ -54,6 +54,19 @@ export const ThreadListLoadError: FC = () => {
 const recordTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
 });
+
+const shanghaiDayKey = (date: Date) =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(date);
+
+function dateBucketLabel(updatedAt: string | undefined, todayKey: string, yesterdayKey: string): string {
+  if (!updatedAt) return '今天';
+  const parsed = new Date(updatedAt);
+  if (Number.isNaN(parsed.getTime())) return '更早';
+  const key = shanghaiDayKey(parsed);
+  if (key >= todayKey) return '今天';
+  if (key === yesterdayKey) return '昨天';
+  return '更早';
+}
 
 export function ThreadList({ variant, statusFilter = 'all', onNavigate }: {
   variant: 'recent' | 'all';
@@ -92,12 +105,43 @@ export function ThreadList({ variant, statusFilter = 'all', onNavigate }: {
       recentTitles.add(item.name);
     }
   }
+  const grouped = useMemo(() => {
+    if (recent || items.length === 0) return null;
+    const now = new Date();
+    const todayKey = shanghaiDayKey(now);
+    const yesterdayKey = shanghaiDayKey(new Date(now.getTime() - 86_400_000));
+    const result: { label: string; rows: typeof items }[] = [];
+    for (const item of items) {
+      const label = dateBucketLabel(item.updated_at, todayKey, yesterdayKey);
+      const last = result.at(-1);
+      if (last?.label === label) {
+        last.rows.push(item);
+      } else {
+        result.push({ label, rows: [item] });
+      }
+    }
+    return result;
+  }, [recent, items]);
   return (
     <div data-slot="aui_thread-list-root" className="flex h-full min-h-0 flex-col">
       {!recent && <ThreadListSearch value={search} onValueChange={setSearch} />}
       <div data-slot="aui_thread-list-viewport" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-slot="aui_thread-list-items" className="flex flex-col gap-0.5" aria-busy={loading}>
-          {items.map((record) => <SessionRow key={record.id} record={record} recent={recent} showTime={!recent || duplicates.has(record.name)} onNavigate={onNavigate} />)}
+          {grouped ? grouped.map((group) => (
+            <Fragment key={group.label}>
+              <div
+                data-slot="aui_thread-list-group-label"
+                className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium first:pt-1"
+              >
+                {group.label}
+              </div>
+              {group.rows.map((record) => (
+                <SessionRow key={record.id} record={record} recent={false} showTime onNavigate={onNavigate} />
+              ))}
+            </Fragment>
+          )) : items.map((record) => (
+            <SessionRow key={record.id} record={record} recent={recent} showTime={!recent || duplicates.has(record.name)} onNavigate={onNavigate} />
+          ))}
           {loading && items.length === 0 && <Skeleton className="h-8 rounded-md" />}
           {!recent && isError && <div role="alert" className="p-3 text-sm text-muted-foreground">
             {search ? '搜索结果尚未载入' : '调查记录尚未载入'}

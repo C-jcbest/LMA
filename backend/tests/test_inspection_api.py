@@ -223,6 +223,9 @@ class InspectionApiTests(unittest.TestCase):
         self.assertIsNone(record["status"])
         self.assertEqual(record["reason"], "下一步看什么？")
         self.assertIn(session_id, [row["id"] for row in self.client.get("/sessions?status=none").json()])
+        counts = self.client.get("/sessions/counts").json()
+        self.assertGreaterEqual(counts["none"], 1)
+        self.assertEqual(counts["all"], sum(value for key, value in counts.items() if key != "all"))
 
     def test_recheck_does_not_redate_other_stations(self):
         original = self.inspect()
@@ -289,6 +292,9 @@ class InspectionApiTests(unittest.TestCase):
 
         conclusions = next(row["conclusions"] for row in self.client.get("/sessions", params={"status": "需人工复核", "search": "测试点 A"}).json() if row["id"] == session_id)
         self.assertEqual([(row["station_name"], row["status"]) for row in conclusions], [("测试点 A", "需人工复核")])
+        counts = self.client.get("/sessions/counts").json()
+        self.assertGreaterEqual(counts["需人工复核"], 1)
+        self.assertEqual(counts["all"], sum(value for key, value in counts.items() if key != "all"))
 
         self.assertIsNone(self.client.get("/stations/uuid-基准站 R/timeline").json()["series"])
         self.assertEqual(self.client.get("/stations/uuid-不存在/timeline").status_code, 404)
