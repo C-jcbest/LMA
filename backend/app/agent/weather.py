@@ -36,7 +36,7 @@ MAX_HOURLY_VALUES_FOR_MODEL = 168
 MAX_DAILY_VALUES_FOR_MODEL = 30
 _NOTABLE_RAIN_DAY_MM = 10.0
 _NOTABLE_RAIN_EPISODE_MM = 20.0
-_AXIS_LABELS = {"n": "北向", "e": "东向", "u": "垂向"}
+_AXIS_LABELS = {"n": "北向", "e": "东向", "u": "垂直"}
 _ARCHIVE_CACHE_TTL_SECONDS = 6 * 3600
 _ARCHIVE_CACHE_MAX_ENTRIES = 128
 _archive_cache: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
@@ -244,7 +244,7 @@ async def _fetch_station_daily_points(
         async with monitoring() as data:
             station = await data.resolve_station(station_uuid)
             series = await data.displacement(station, begin.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT), "daily")
-        return series_artifact_data(series)["points"], None
+        return [obs.as_dict() for obs in series.observations], None
     except Exception:
         logging.getLogger(__name__).warning("rain-response displacement fetch failed", exc_info=True)
         return None, "降雨响应对应的测点日位移暂未取得"
@@ -315,14 +315,21 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
     return {"axis": axis, "axis_name": _AXIS_LABELS[axis], "months": months} if months else None
 
 
-def _build_rain_response(daily: dict, points: list[dict] | None, history_span_days: int) -> dict:
+def _build_rain_response(
+    daily: dict,
+    points: list[dict] | None,
+    history_span_days: int,
+    *,
+    window_start: date | None = None,
+    window_end: date | None = None,
+) -> dict:
     days = [
         {"date": day, "value": value if isinstance(value, (int, float)) else None}
         for day, value in zip(daily.get("time", []), daily.get("precipitation_sum") or [])
     ]
     heavy = heavy_rain_events(days)
     if heavy and points:
-        with_displacement_rates(heavy, points)
+        with_displacement_rates(heavy, points, window_start=window_start, window_end=window_end)
     payload: dict = {
         "rain_events": [asdict(event) for event in heavy],
         "rain_threshold_mm": HEAVY_RAIN_MM,
@@ -337,7 +344,7 @@ def _build_rain_response(daily: dict, points: list[dict] | None, history_span_da
             notable.sort(key=lambda item: item.start)
         if notable:
             if points:
-                with_displacement_rates(notable, points)
+                with_displacement_rates(notable, points, window_start=window_start, window_end=window_end)
             payload["notable_rain_events"] = [asdict(event) for event in notable]
             payload["notable_rain_rule"] = f"无单日达到 {HEAVY_RAIN_MM:g} mm 大雨；按单日≥{_NOTABLE_RAIN_DAY_MM:g} mm 且过程累计≥{_NOTABLE_RAIN_EPISODE_MM:g} mm 提取主要降雨过程"
     if history_span_days >= 28 and points:
@@ -473,7 +480,12 @@ async def query_weather(
             _fetch_part(ARCHIVE_ENDPOINT, history_params, "archive"),
         )
     if forecast is None and (history is None or skip_archive):
-        _raise_unavailable(history_error or forecast_error)
+        primary_error = (
+            forecast_error
+            if (forecast_error is not None and (history_error is None or not is_transient_error(history_error)))
+            else history_error
+        )
+        _raise_unavailable(primary_error)
     limitations = []
     if forecast is None:
         limitations.append("当前天气、最近 24 小时降水与预报暂不可用")
@@ -526,8 +538,8 @@ async def query_weather(
         },
         "query": {
             "timezone": BUSINESS_TIMEZONE,
-            "history_start_date": history_start.isoformat(),
-            "history_end_date": history_end.isoformat(),
+            "history_start_date": today.isoformat() if skip_archive else history_start.isoformat(),
+            "history_end_date": today.isoformat() if skip_archive else history_end.isoformat(),
             "forecast_days": forecast_days,
             "hourly": hourly,
         },
@@ -551,7 +563,13 @@ async def query_weather(
     }
     rain_extra: dict = {}
     if include_rain_response and station_uuid and history:
-        response_data = _build_rain_response(history_series["daily"], station_points, history_span_days)
+        response_data = _build_rain_response(
+            history_series["daily"],
+            station_points,
+            history_span_days,
+            window_start=history_start,
+            window_end=history_end,
+        )
         data["rain_events"] = response_data["rain_events"]
         data["rain_threshold_mm"] = response_data["rain_threshold_mm"]
         for key in ("notable_rain_events", "notable_rain_rule", "monthly_rain_displacement"):

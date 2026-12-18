@@ -169,7 +169,9 @@ class LmaMiddleware(AgentMiddleware):
 
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
-        message = next(item for item in reversed(state["messages"]) if item.type == "ai")
+        message = next((item for item in reversed(state["messages"]) if item.type == "ai"), None)
+        if message is None:
+            return None
         budget_left = state.get("run_model_call_count", 0) < self.model_run_limit
         updates = {"correction_pending": False} if state.get("correction_pending") else {}
         if message.additional_kwargs.get("lma_recheck") and budget_left:
@@ -182,7 +184,7 @@ class LmaMiddleware(AgentMiddleware):
         elif not message.tool_calls and not message.text.strip():
             if not budget_left:
                 raise ValueError("模型未返回可用回答；已取得的证据保留")
-            return {"messages": [RemoveMessage(id=message.id)], "jump_to": "model"}
+            return {**updates, "messages": [RemoveMessage(id=message.id)], "jump_to": "model"}
         if self.max_input_tokens is None:
             logger.warning("model profile does not include max_input_tokens; preserve previous context_usage")
             return updates or None
@@ -217,14 +219,15 @@ def create_lma_agent(
     """生产与回归测试共用同一个官方 Agent 工厂；有存储时写入测点调查记录并启用以往结论查询。"""
     settings = get_settings()
     _validate_context_budget(model_max_input_tokens(model))
-    bound_tools = list(tools if agent_tools is None else agent_tools)
-    bound_tools.extend(extra_tools)
+    raw_tools = list(tools if agent_tools is None else agent_tools)
+    raw_tools.extend(extra_tools)
     if storage is not None:
-        bound_tools.append(station_history_tool(storage))
-    for agent_tool in bound_tools:
-        agent_tool.handle_validation_error = partial(
-            raise_tool_validation_error, schema_name=agent_tool.name if isinstance(agent_tool.args_schema, dict) else agent_tool.get_input_schema().__name__,
-        )
+        raw_tools.append(station_history_tool(storage))
+    bound_tools = []
+    for agent_tool in raw_tools:
+        schema_name = agent_tool.name if isinstance(agent_tool.args_schema, dict) else agent_tool.get_input_schema().__name__
+        handler = partial(raise_tool_validation_error, schema_name=schema_name)
+        bound_tools.append(agent_tool.model_copy(update={"handle_validation_error": handler}))
     retry_options = {
         "max_retries": settings.agent_max_retries, "retry_on": is_transient_error, "on_failure": "error",
         "initial_delay": settings.agent_retry_initial_delay if retry_delay is None else retry_delay,

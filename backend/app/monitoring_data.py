@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from app.agent.tool_protocol import ToolFailure, ToolInputError
 from app.beidou.client import BeidouClient
@@ -63,7 +63,6 @@ _UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
 
 
 _shared_clients: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], BeidouClient]] = WeakKeyDictionary()
-_shared_station_list: tuple[tuple[str, str, str], list[Station], float] | None = None
 
 
 class _BorrowedBeidouClient:
@@ -183,12 +182,17 @@ class _SeriesCache:
         self._max_blocks = max_blocks
         self.blocks: OrderedDict[tuple, _Block] = OrderedDict()
         self.stations_cache: tuple[list[Station], float] | None = None
-        self.loop_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, asyncio.Lock]] = WeakKeyDictionary()
+        self.groups_cache: tuple[list, float] | None = None
+        self.loop_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, WeakValueDictionary[tuple, asyncio.Lock]] = WeakKeyDictionary()
 
     def lock_for(self, key: tuple) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
-        locks = self.loop_locks.setdefault(loop, {})
-        return locks.setdefault(key, asyncio.Lock())
+        locks = self.loop_locks.setdefault(loop, WeakValueDictionary())
+        lock = locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[key] = lock
+        return lock
 
     def fresh(self, key: tuple) -> _Block | None:
         block = self.blocks.get(key)
@@ -207,6 +211,14 @@ class _SeriesCache:
         if self.stations_cache is None:
             return None
         items, fetched_at = self.stations_cache
+        if time.monotonic() - fetched_at > _STATION_LIST_TTL_SECONDS:
+            return None
+        return items
+
+    def fresh_groups(self) -> list | None:
+        if self.groups_cache is None:
+            return None
+        items, fetched_at = self.groups_cache
         if time.monotonic() - fetched_at > _STATION_LIST_TTL_SECONDS:
             return None
         return items
@@ -279,34 +291,29 @@ class MonitoringData:
         return self._client
 
     async def stations(self) -> list[Station]:
-        global _shared_station_list
-        async with self._station_lock:
+        if self._stations is not None:
+            return self._stations
+        async with self._cache.lock_for(("__stations__",)):
             if self._stations is None:
                 cached = self._cache.fresh_stations()
                 if cached is not None:
                     self._stations = cached
                 else:
-                    client = self.client()
-                    shared_key = None
-                    if isinstance(client, _BorrowedBeidouClient):
-                        settings = get_settings()
-                        shared_key = (settings.beidou_api_base_url, settings.beidou_username, settings.beidou_password)
-                        if (
-                            _shared_station_list is not None
-                            and _shared_station_list[0] == shared_key
-                            and time.monotonic() - _shared_station_list[2] <= _STATION_LIST_TTL_SECONDS
-                        ):
-                            self._stations = _shared_station_list[1]
-                    if self._stations is None:
-                        self._stations = await client.get_stations()
-                        now = time.monotonic()
-                        self._cache.stations_cache = (self._stations, now)
-                        if shared_key is not None:
-                            _shared_station_list = (shared_key, self._stations, now)
+                    self._stations = await self.client().get_stations()
+                    self._cache.stations_cache = (self._stations, time.monotonic())
             return self._stations
 
     async def groups(self):
-        return await self.client().get_station_groups()
+        cached = self._cache.fresh_groups()
+        if cached is not None:
+            return cached
+        async with self._cache.lock_for(("__groups__",)):
+            cached = self._cache.fresh_groups()
+            if cached is not None:
+                return cached
+            groups = await self.client().get_station_groups()
+            self._cache.groups_cache = (groups, time.monotonic())
+            return groups
 
     async def resolve_station(self, name_or_uuid: str) -> Station:
         """站名或 UUID 解析为唯一测点；找不到或有歧义时交给模型修正或请用户确认，不算取数失败。"""
@@ -404,7 +411,7 @@ _current: ContextVar[MonitoringData | None] = ContextVar("lma_monitoring_data", 
 @asynccontextmanager
 async def monitoring_scope(session_id: str | None = None, client_factory=None):
     """一次运行的平台访问范围；默认平台客户端跨入口复用历史数据块，退出时关闭局部作用域。"""
-    use_shared = client_factory is None and build_platform_client is _default_platform_client
+    use_shared = client_factory in (None, _default_platform_client) and build_platform_client is _default_platform_client
     cache = _cache_for(session_id, shared_platform=use_shared)
     data = MonitoringData(cache, client_factory or build_platform_client)
     token = _current.set(data)

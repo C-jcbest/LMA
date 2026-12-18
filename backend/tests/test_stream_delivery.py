@@ -5,7 +5,7 @@ import unittest
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 from app.agent.retry import ModelStream, StreamingModelRetryMiddleware, is_transient_error
-from app.server.api import ActiveRun
+from app.server.api import ActiveRun, sse_event
 
 
 class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -183,3 +183,16 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(usage)
         self.assertIsNone(usage["cache_read_tokens"])
+
+    async def test_publish_coalesces_custom_ui_events_by_component_id(self):
+        run = ActiveRun(id="run-coalesce")
+        live = run.subscribe(catch_up=False)
+        run.publish(sse_event("custom", {"type": "ui", "id": "row-1", "props": {"step": 1}}), coalesce_key="row-1")
+        run.publish(sse_event("custom", {"type": "ui", "id": "row-1", "props": {"step": 2}}), coalesce_key="row-1")
+        self.assertEqual(len(run.events_since_values), 1)
+        self.assertIn('"step":2', run.events_since_values[0]["data"])
+        # 实时订阅者仍依次收到两条实时更新（metadata + 2 条 custom）。
+        self.assertEqual(live.qsize(), 3)
+        rejoined = run.subscribe(catch_up=True)
+        # 重连订阅者只收到 metadata + 合并后的最新一条。
+        self.assertEqual(rejoined.qsize(), 2)

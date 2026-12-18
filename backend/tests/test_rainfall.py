@@ -56,6 +56,26 @@ class DisplacementRatesTest(unittest.TestCase):
         self.assertIsNotNone(rated[0].rate_before_mm_day)
         self.assertIsNone(rated[0].rate_after_mm_day)
 
+    def test_main_axis_ignores_padded_buffer_points_outside_window(self):
+        # 14 天分析窗（10-08..10-21）内仅北向每天增加 1 mm，窗后缓冲（10-22..10-28）东向突变 500 mm。
+        start = date(2026, 10, 1)
+        points = []
+        for index in range(28):
+            day = start + timedelta(days=index)
+            in_window = date(2026, 10, 8) <= day <= date(2026, 10, 21)
+            north_mm = (day - date(2026, 10, 8)).days * 1.0 if in_window else (13.0 if day > date(2026, 10, 21) else 0.0)
+            east_mm = 500.0 if day > date(2026, 10, 21) else 0.0
+            points.append({"time": f"{day.isoformat()} 15:00:00", "n": north_mm / 1000, "e": east_mm / 1000, "u": 0.0})
+        days = _days([0] * 5 + [40] + [0] * 8, start=date(2026, 10, 8))
+        events = heavy_rain_events(days)
+
+        rated = with_displacement_rates(
+            events, points, window_start=date(2026, 10, 8), window_end=date(2026, 10, 21),
+        )
+
+        self.assertEqual(rated[0].axis, "n")
+        self.assertEqual(rated[0].axis_name, "北向")
+
 
 if __name__ == "__main__":
     unittest.main()

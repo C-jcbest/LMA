@@ -184,6 +184,13 @@ class ActiveRun:
     _pending: list[AIMessageChunk] = field(default_factory=list)
     _flush_handle: asyncio.TimerHandle | None = None
     _stream_key: tuple | None = None
+    _coalesced_events: dict[str, int] = field(default_factory=dict)
+
+    def request_stop(self) -> None:
+        self.stop_requested = True
+        self.model_stream.stop()
+        if self.cancel_scope is not None:
+            self.cancel_scope.cancel()
 
     def notify_model_retry(self) -> None:
         self._retrying = True
@@ -268,10 +275,15 @@ class ActiveRun:
     def _elapsed_ms(self) -> int:
         return round((monotonic() - self._started) * 1000)
 
-    def publish(self, event: dict) -> None:
+    def publish(self, event: dict, *, coalesce_key: str | None = None) -> None:
         if event["event"] != "messages":
             self.flush_messages()
-        self.events_since_values.append(event)
+        if coalesce_key is not None and coalesce_key in self._coalesced_events:
+            self.events_since_values[self._coalesced_events[coalesce_key]] = event
+        else:
+            if coalesce_key is not None:
+                self._coalesced_events[coalesce_key] = len(self.events_since_values)
+            self.events_since_values.append(event)
         for queue in self.subscribers:
             queue.put_nowait(event)
 
@@ -280,6 +292,7 @@ class ActiveRun:
         self._stream_key = None
         self.latest_values = values
         self.events_since_values = []
+        self._coalesced_events = {}
 
     def subscribe(self, *, catch_up: bool) -> asyncio.Queue:
         queue = asyncio.Queue()
@@ -483,10 +496,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                     await asyncio.gather(*active_inspections, return_exceptions=True)
                 runs = [*active_runs.values(), *active_lab_runs.values()]
                 for run in runs:
-                    run.stop_requested = True
-                    run.model_stream.stop()
-                    if run.cancel_scope is not None:
-                        run.cancel_scope.cancel()
+                    run.request_stop()
                 if runs:
                     await asyncio.gather(*(run.finished.wait() for run in runs))
                 await close_shared_platform_clients()
@@ -550,7 +560,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         return await app.state.storage.list(limit, offset, station_uuid, search, status)
 
     @app.get("/sessions/counts")
-    async def session_counts(search: str | None = None):
+    async def session_counts(search: str | None = Query(None, max_length=200)):
         return await app.state.storage.session_status_counts(search)
 
     @app.post("/sessions", status_code=201)
@@ -563,17 +573,23 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
 
     @app.patch("/sessions/{session_id}")
     async def update_session(session_id: UUID, body: SessionUpdate):
-        await require_session(session_id)
+        key = str(session_id)
         if body.archived is not None:
-            require_idle(session_id)
-        return await app.state.storage.update(str(session_id), body.name, body.archived)
+            async with state_locks.setdefault(key, asyncio.Lock()):
+                await require_session(session_id)
+                require_idle(session_id)
+                return await app.state.storage.update(key, body.name, body.archived)
+        await require_session(session_id)
+        return await app.state.storage.update(key, body.name, body.archived)
 
     @app.delete("/sessions/{session_id}", status_code=204)
     async def delete_session(session_id: UUID):
-        await require_session(session_id)
-        require_idle(session_id)
-        await app.state.checkpointer.adelete_thread(str(session_id))
-        await app.state.storage.delete(str(session_id))
+        key = str(session_id)
+        async with state_locks.setdefault(key, asyncio.Lock()):
+            await require_session(session_id)
+            require_idle(session_id)
+            await app.state.checkpointer.adelete_thread(key)
+            await app.state.storage.delete(key)
         return Response(status_code=204)
 
     async def reconciled_state(session_id, config):
@@ -710,7 +726,10 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                             daily_series = await data.displacement(
                                 station, pad_begin.strftime(TIME_FORMAT), pad_end.strftime(TIME_FORMAT), "daily",
                             )
-                            events = with_displacement_rates(events, series_artifact_data(daily_series)["points"])
+                            daily_points = [obs.as_dict() for obs in daily_series.observations]
+                            events = with_displacement_rates(
+                                events, daily_points, window_start=rain_start, window_end=rain_end,
+                            )
                         except (BeidouApiError, httpx.HTTPError):
                             # 降雨数据已取得，位移速率补算失败时降级保留降雨与强降雨过程，不整接口 502。
                             logger.warning("station rainfall displacement rate enrichment failed", exc_info=True)
@@ -743,15 +762,15 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         await require_session(session_id)
         run = active_runs.get(str(session_id))
         if run is not None:
-            run.stop_requested = True
-            run.model_stream.stop()
-            if run.cancel_scope is not None:
-                run.cancel_scope.cancel()
+            run.request_stop()
             try:
                 await asyncio.wait_for(run.finished.wait(), timeout=30)
             except TimeoutError:
                 return Response(status_code=202)
         return Response(status_code=204)
+
+    def _sse_response(control: ActiveRun, queue: asyncio.Queue) -> EventSourceResponse:
+        return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
 
     @app.get("/sessions/{session_id}/runs/active")
     async def join_active_run(session_id: UUID):
@@ -760,8 +779,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         control = active_runs.get(str(session_id))
         if control is None or control.finished.is_set():
             return Response(status_code=204)
-        queue = control.subscribe(catch_up=True)
-        return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
+        return _sse_response(control, control.subscribe(catch_up=True))
 
     async def execute_run(
         control: ActiveRun, key: str, messages: list, config: dict, branch: dict | None,
@@ -815,33 +833,27 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
 
     @app.post("/sessions/{session_id}/runs")
     async def stream_run(session_id: UUID, body: RunInput):
-        session = await require_session(session_id)
-        require_idle(session_id)
         key = str(session_id)
         config = graph_config(key, body.checkpoint_id)
+        control: ActiveRun | None = None
         async with state_locks.setdefault(key, asyncio.Lock()):
+            session = await require_session(session_id)
             require_idle(session_id)
+            if body.focus_station_uuid is not None and session.get("station_uuid") != str(body.focus_station_uuid):
+                raise HTTPException(422, "当前测点与会话归属不一致。")
             snapshot = await commit_completed_tool_results(app.state.agent, config)
-            control = ActiveRun(
-                id=str(uuid4()),
-                model_stream=ModelStream(
-                    idle_seconds=settings.agent_model_idle_timeout_seconds,
-                    first_chunk_seconds=settings.agent_model_first_chunk_timeout_seconds,
-                ),
-            )
-            active_runs[key] = control
-        config = snapshot.config if snapshot.created_at else config
-        try:
+            config = snapshot.config if snapshot.created_at else config
             if body.checkpoint_id is not None and not snapshot.created_at:
                 raise HTTPException(404, "对应的历史对话位置不存在。")
             latest_run = await app.state.storage.latest_run(key)
             messages = prepare_messages(body, snapshot, latest_run)
-            if body.focus_station_uuid is not None and session.get("station_uuid") != str(body.focus_station_uuid):
-                raise HTTPException(422, "当前测点与会话归属不一致。")
             for message in messages:
                 if isinstance(message, HumanMessage):
                     if body.focus_station and session.get("station_uuid"):
-                        message.additional_kwargs["lma_focus_identity"] = {"station_uuid": session["station_uuid"], "station_name": body.focus_station}
+                        message.additional_kwargs["lma_focus_identity"] = {
+                            "station_uuid": session["station_uuid"],
+                            "station_name": body.focus_station,
+                        }
             tool_results = [message for message in messages if isinstance(message, ToolMessage)]
             if tool_results:
                 config = await app.state.agent.aupdate_state(
@@ -855,13 +867,24 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                     "tool_call_ids": [message.tool_call_id for message in stored if isinstance(message, ToolMessage)],
                     "message_ids": [str(message.id) for message in stored if isinstance(message, HumanMessage)],
                 }
-            await app.state.storage.start_run(key, control.id)
-            queue = control.subscribe(catch_up=False)
-            control.task = asyncio.create_task(execute_run(control, key, messages, config, branch))
-        except BaseException:
-            active_runs.pop(key, None)
-            raise
-        return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
+            control = ActiveRun(
+                id=str(uuid4()),
+                model_stream=ModelStream(
+                    idle_seconds=settings.agent_model_idle_timeout_seconds,
+                    first_chunk_seconds=settings.agent_model_first_chunk_timeout_seconds,
+                ),
+            )
+            try:
+                await app.state.storage.start_run(key, control.id)
+                active_runs[key] = control
+                queue = control.subscribe(catch_up=False)
+                control.task = asyncio.create_task(execute_run(control, key, messages, config, branch))
+            except BaseException:
+                active_runs.pop(key, None)
+                control.finished.set()
+                control.close(status="error", mode="investigation")
+                raise
+        return _sse_response(control, queue)
 
 
     @app.get("/lab/scopes")
@@ -910,17 +933,14 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         control = active_lab_runs.get(str(inspection_id))
         if control is None or control.finished.is_set():
             return Response(status_code=204)
-        queue = control.subscribe(catch_up=True)
-        return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
+        return _sse_response(control, control.subscribe(catch_up=True))
 
     @app.post("/lab/inspections/{inspection_id}/cancel", status_code=204)
     async def cancel_lab_run(inspection_id: UUID):
         await require_lab_inspection(inspection_id)
         control = active_lab_runs.get(str(inspection_id))
         if control is not None:
-            control.stop_requested = True
-            if control.cancel_scope is not None:
-                control.cancel_scope.cancel()
+            control.request_stop()
             try:
                 await asyncio.wait_for(control.finished.wait(), timeout=15)
             except TimeoutError:
@@ -942,7 +962,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                         message, metadata = data
                         control.publish_message(message, metadata)
                     elif mode == "custom":
-                        control.publish(sse_event("custom", data))
+                        ui_id = data.get("id") if isinstance(data, dict) and data.get("type") == "ui" else None
+                        control.publish(sse_event("custom", data), coalesce_key=ui_id if isinstance(ui_id, str) else None)
                     else:
                         final_state = data
                         control.update_values(data)
@@ -985,9 +1006,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
         try:
             await control.finished.wait()
         except asyncio.CancelledError:
-            control.stop_requested = True
-            if control.cancel_scope:
-                control.cancel_scope.cancel()
+            control.request_stop()
             raise
         return report_from_state(key, control.latest_values or {})
 
@@ -1009,7 +1028,7 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
             str(inspection_id), body.scope.model_dump(exclude_none=True), HumanMessage(id=user.id, content=user.content),
         )
         queue = control.subscribe(catch_up=True)
-        return EventSourceResponse(relay_events(control, queue), ping=15, send_timeout=30)
+        return _sse_response(control, queue)
 
     return app
 

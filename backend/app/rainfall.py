@@ -8,6 +8,7 @@
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 
+from app.observations import finite_number
 from app.open_meteo import (
     ARCHIVE_ENDPOINT,
     HTTP_TIMEOUT_SECONDS,
@@ -59,7 +60,7 @@ async def daily_rainfall(latitude: float, longitude: float, start: date, end: da
     response.raise_for_status()
     daily = response.json().get("daily", {})
     days = [
-        {"date": day, "value": value if isinstance(value, (int, float)) else None}
+        {"date": day, "value": finite_number(value)}
         for day, value in zip(daily.get("time", []), daily.get("precipitation_sum", []))
     ]
     cache_daily_precipitation(latitude, longitude, start_iso, end_iso, days)
@@ -69,26 +70,29 @@ async def daily_rainfall(latitude: float, longitude: float, start: date, end: da
 def heavy_rain_events(days: list[dict], threshold_mm: float = HEAVY_RAIN_MM) -> list[RainEvent]:
     """日降雨不低于阈值的连续日合并为一次过程，并给出过程前 7 天累计降雨。"""
     events: list[RainEvent] = []
-    current: list[dict] = []
+    current: list[tuple[int, dict]] = []
 
     def close():
         if not current:
             return
-        first_index = days.index(current[0])
+        first_index = current[0][0]
         antecedent = days[max(0, first_index - RESPONSE_WINDOW_DAYS):first_index]
-        has_full_antecedent = len(antecedent) == RESPONSE_WINDOW_DAYS and all(day["value"] is not None for day in antecedent)
+        antecedent_values = [finite_number(day["value"]) for day in antecedent]
+        has_full_antecedent = len(antecedent_values) == RESPONSE_WINDOW_DAYS and all(v is not None for v in antecedent_values)
+        values = [float(day["value"]) for _, day in current]
         events.append(RainEvent(
-            start=current[0]["date"],
-            end=current[-1]["date"],
-            total_mm=round(sum(day["value"] for day in current), 1),
-            peak_mm=round(max(day["value"] for day in current), 1),
-            antecedent_7d_mm=round(sum(day["value"] for day in antecedent), 1) if has_full_antecedent else None,
+            start=current[0][1]["date"],
+            end=current[-1][1]["date"],
+            total_mm=round(sum(values), 1),
+            peak_mm=round(max(values), 1),
+            antecedent_7d_mm=round(sum(antecedent_values), 1) if has_full_antecedent else None,
         ))
         current.clear()
 
-    for day in days:
-        if day["value"] is not None and day["value"] >= threshold_mm:
-            current.append(day)
+    for index, day in enumerate(days):
+        amount = finite_number(day["value"])
+        if amount is not None and amount >= threshold_mm:
+            current.append((index, day))
         else:
             close()
     close()
@@ -98,8 +102,8 @@ def heavy_rain_events(days: list[dict], threshold_mm: float = HEAVY_RAIN_MM) -> 
 def _axis_samples(points: list[dict], axis: str) -> list[tuple[datetime, float]]:
     samples = []
     for point in points:
-        value = point.get(axis)
-        if isinstance(value, (int, float)):
+        value = finite_number(point.get(axis))
+        if value is not None:
             samples.append((datetime.strptime(point["time"], TIME_FORMAT), value * _MILLIMETERS_PER_METER))
     return samples
 
@@ -113,22 +117,46 @@ def _rate(samples: list[tuple[datetime, float]], begin: datetime, end: datetime)
     return round(theil_sen_slope(days, [value for _, value in window]), 3)
 
 
-def _main_axis(points: list[dict]) -> str | None:
-    """窗口内净变化最大的方向；速率对比只看这一个方向，与曲线上最显眼的那条线一致。"""
+def _main_axis(points: list[dict], window_start: date | None = None, window_end: date | None = None) -> str | None:
+    """分析窗口内净变化最大的方向；缓冲点仅用于过程前后速率，不参与主轴选择。"""
+    start_iso = window_start.isoformat() if window_start is not None else None
+    end_iso = window_end.isoformat() if window_end is not None else None
+    first: dict[str, float] = {}
+    last: dict[str, float] = {}
+    counts: dict[str, int] = {"n": 0, "e": 0, "u": 0}
+    for point in points:
+        day_text = str(point.get("time", ""))[:10]
+        if start_iso is not None and day_text < start_iso:
+            continue
+        if end_iso is not None and day_text > end_iso:
+            continue
+        for axis in ("n", "e", "u"):
+            value = finite_number(point.get(axis))
+            if value is None:
+                continue
+            if axis not in first:
+                first[axis] = value
+            last[axis] = value
+            counts[axis] += 1
     best: tuple[str, float] | None = None
     for axis in ("n", "e", "u"):
-        samples = _axis_samples(points, axis)
-        if len(samples) < 2:
+        if counts[axis] < 2:
             continue
-        change = abs(samples[-1][1] - samples[0][1])
+        change = abs(last[axis] - first[axis])
         if best is None or change > best[1]:
             best = (axis, change)
     return best[0] if best else None
 
 
-def with_displacement_rates(events: list[RainEvent], points: list[dict]) -> list[RainEvent]:
+def with_displacement_rates(
+    events: list[RainEvent],
+    points: list[dict],
+    *,
+    window_start: date | None = None,
+    window_end: date | None = None,
+) -> list[RainEvent]:
     """为每次过程补上主方向在过程前 7 天与结束后 7 天的鲁棒速率；观测不足时为 None。"""
-    axis = _main_axis(points)
+    axis = _main_axis(points, window_start=window_start, window_end=window_end)
     if axis is None:
         return events
     samples = _axis_samples(points, axis)

@@ -8,14 +8,14 @@
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from langchain.tools import ToolRuntime, tool
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.artifacts import InvestigationStatus
 from app.agent.station_evidence import evidence_by_station
 from app.agent.tool_protocol import ToolInputError, tool_result
-from app.business_time import TIME_FORMAT
+from app.business_time import BUSINESS_TZ, TIME_FORMAT
 
 CONCLUSIONS_TOOL_NAME = "record_conclusions"
 _DATA_BACKED_STATUSES = {"未见明显变化", "持续关注", "需人工复核"}
@@ -25,7 +25,7 @@ _WINDOW_TOLERANCE = timedelta(hours=1)
 class ConclusionStation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     station_uuid: UUID
-    status: Literal["未见明显变化", "持续关注", "需人工复核", "数据不足", "暂无法分析"] = Field(
+    status: InvestigationStatus = Field(
         description=(
             "未见明显变化：现有数据未显示值得关注的变化；持续关注：存在持续或同向变化，尚无突变或加速迹象；"
             "需人工复核：突变、疑似加速或证据相互矛盾；数据不足：取得了数据但覆盖或质量不足以判断；"
@@ -39,7 +39,7 @@ class ConclusionStation(BaseModel):
 
 def _business_time(value: datetime) -> datetime:
     if value.tzinfo is not None:
-        return value.astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+        return value.astimezone(BUSINESS_TZ).replace(tzinfo=None)
     return value
 
 

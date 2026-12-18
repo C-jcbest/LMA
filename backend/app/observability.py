@@ -88,7 +88,7 @@ class AgentTracing:
             return
 
         secrets = tuple(sorted({value for value in (
-            settings.llm_api_key, settings.beidou_username, settings.beidou_password,
+            settings.llm_api_key, settings.vision_api_key, settings.beidou_username, settings.beidou_password,
             settings.auth_password, settings.auth_secret, settings.amap_token,
             settings.database_uri, settings.langfuse_secret_key,
         ) if value}, key=len, reverse=True))
