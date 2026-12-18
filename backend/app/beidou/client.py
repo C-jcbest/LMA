@@ -47,6 +47,10 @@ class BeidouClient:
     async def __aexit__(self, *exc_info) -> None:
         await self.aclose()
 
+    @property
+    def is_closed(self) -> bool:
+        return self._client.is_closed
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
@@ -54,7 +58,13 @@ class BeidouClient:
     async def _post(self, path: str, payload: dict) -> dict:
         resp = await self._client.post(path, json=payload)
         resp.raise_for_status()
-        return resp.json()
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise BeidouApiError("INVALID_JSON", "监测平台返回了无法解析的响应") from exc
+        if not isinstance(body, dict):
+            raise BeidouApiError("INVALID_JSON", "监测平台返回了非预期的数据结构")
+        return body
 
     @staticmethod
     def _ensure_ok(resp: dict) -> dict:

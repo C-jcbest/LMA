@@ -11,7 +11,7 @@ import httpx
 from app.beidou.client import BeidouApiError, BeidouClient
 from app.beidou.schemas import GnssDataPoint, Station
 from app.monitoring_data import DAILY_SAMPLE_TIMES, DISPLACEMENT_STATION_TYPES
-from app.observations import comparable_points, coordinate_note, station_reference
+from app.observations import comparable_points, coordinate_note, normalize_observations, station_reference
 from app.business_time import TIME_FORMAT, business_now
 from app.inspection.screening import (
     Finding,
@@ -25,8 +25,6 @@ from app.server.storage import SessionStorage
 
 logger = logging.getLogger(__name__)
 
-_DISPLACEMENT_STATION_TYPES = DISPLACEMENT_STATION_TYPES
-_LONG_WINDOW_SAMPLE_TIMES = list(DAILY_SAMPLE_TIMES)
 _UPSTREAM_CONCURRENCY = 4
 
 
@@ -48,15 +46,30 @@ async def screen_with_points(
             return None
 
     long_points, recent_points = await asyncio.gather(
-        fetch(LONG_WINDOW_DAYS, _LONG_WINDOW_SAMPLE_TIMES), fetch(RECENT_WINDOW_DAYS),
+        fetch(LONG_WINDOW_DAYS, list(DAILY_SAMPLE_TIMES)), fetch(RECENT_WINDOW_DAYS),
     )
     if long_points is None and recent_points is None:
         return ScreeningResult("暂无法分析", ["监测平台数据暂不可用"]), [], []
     try:
         reference = station_reference(station)
-        daily, daily_excluded = comparable_points(long_points or [], reference)
-        hourly, hourly_excluded = comparable_points(recent_points or [], reference)
-        result = screen_station(daily, hourly, reference, now)
+        long_begin = (now - timedelta(days=LONG_WINDOW_DAYS)).strftime(TIME_FORMAT)
+        recent_begin = (now - timedelta(days=RECENT_WINDOW_DAYS)).strftime(TIME_FORMAT)
+        # 先按窗口清洗排序并剔除重复时间，再做坐标可比性检查，与 monitoring_data 保持一致。
+        normalized_long, long_cleaning = normalize_observations(long_points or [], long_begin, end_time)
+        normalized_recent, recent_cleaning = normalize_observations(recent_points or [], recent_begin, end_time)
+        daily, daily_excluded = comparable_points(normalized_long, reference)
+        hourly, hourly_excluded = comparable_points(normalized_recent, reference)
+        result = screen_station(
+            daily,
+            hourly,
+            reference,
+            now,
+            long_duplicates=long_cleaning["duplicate_records"],
+            recent_duplicates=recent_cleaning["duplicate_records"],
+            long_excluded_times={point.data_time for point in daily_excluded},
+            recent_excluded_times={point.data_time for point in hourly_excluded},
+            already_normalized=True,
+        )
         for window, excluded in (("long", daily_excluded), ("recent", hourly_excluded)):
             note = coordinate_note(excluded)
             if note:
@@ -86,7 +99,7 @@ async def run_inspection(
         async with build_client() as client:
             stations = [
                 station for station in await client.get_stations()
-                if station.station_type in _DISPLACEMENT_STATION_TYPES
+                if station.station_type in DISPLACEMENT_STATION_TYPES
             ]
             await storage.set_inspection_total(inspection_id, len(stations))
             limiter = asyncio.Semaphore(_UPSTREAM_CONCURRENCY)

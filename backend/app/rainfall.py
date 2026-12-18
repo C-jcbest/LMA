@@ -22,7 +22,13 @@ HEAVY_RAIN_MM = 25.0
 RESPONSE_WINDOW_DAYS = 7
 _MIN_RATE_POINTS = 4
 _MILLIMETERS_PER_METER = 1000.0
-_AXIS_NAMES = AXIS_NAMES
+
+
+def padded_displacement_window(start: date, end: date, now: datetime) -> tuple[datetime, datetime]:
+    """为强降雨前后速率对比扩展前后缓冲窗口，截止不超过当前时刻。"""
+    begin = datetime.combine(start - timedelta(days=RESPONSE_WINDOW_DAYS), datetime.min.time())
+    end_dt = min(datetime.combine(end + timedelta(days=RESPONSE_WINDOW_DAYS + 1), datetime.min.time()), now)
+    return begin, end_dt
 
 
 @dataclass
@@ -116,7 +122,9 @@ def _rate(samples: list[tuple[datetime, float]], begin: datetime, end: datetime)
     return round(theil_sen_slope(days, [value for _, value in window]), 3)
 
 
-def _main_axis(points: list[dict], window_start: date | None = None, window_end: date | None = None) -> str | None:
+def main_displacement_axis(
+    points: list[dict], window_start: date | None = None, window_end: date | None = None
+) -> str | None:
     """分析窗口内净变化最大的方向；缓冲点仅用于过程前后速率，不参与主轴选择。"""
     start_iso = window_start.isoformat() if window_start is not None else None
     end_iso = window_end.isoformat() if window_end is not None else None
@@ -155,7 +163,7 @@ def with_displacement_rates(
     window_end: date | None = None,
 ) -> list[RainEvent]:
     """为每次过程补上主方向在过程前 7 天与结束后 7 天的鲁棒速率；观测不足时为 None。"""
-    axis = _main_axis(points, window_start=window_start, window_end=window_end)
+    axis = main_displacement_axis(points, window_start=window_start, window_end=window_end)
     if axis is None:
         return events
     samples = _axis_samples(points, axis)
@@ -163,7 +171,7 @@ def with_displacement_rates(
         start = datetime.fromisoformat(event.start)
         end = datetime.fromisoformat(event.end) + timedelta(days=1)
         event.axis = axis
-        event.axis_name = _AXIS_NAMES[axis]
+        event.axis_name = AXIS_NAMES[axis]
         event.rate_before_mm_day = _rate(samples, start - timedelta(days=RESPONSE_WINDOW_DAYS), start)
         event.rate_after_mm_day = _rate(samples, end, end + timedelta(days=RESPONSE_WINDOW_DAYS))
     return events

@@ -5,7 +5,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dt_time, timedelta
+from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Annotated, Callable, Literal
 from uuid import UUID, uuid4
@@ -49,7 +49,7 @@ from app.monitoring_data import (
     station_coordinates,
 )
 from app.open_meteo import close_shared_http_clients
-from app.rainfall import RESPONSE_WINDOW_DAYS, daily_rainfall, heavy_rain_events, rainfall_payload, with_displacement_rates
+from app.rainfall import daily_rainfall, heavy_rain_events, padded_displacement_window, rainfall_payload, with_displacement_rates
 from app.server.auth import auth_enabled, auth_router, require_login
 from app.server.messages import project_message, project_state
 from app.server.stations import TimelineWindow, find_station, load_station_series, timeline_window
@@ -184,7 +184,7 @@ class ActiveRun:
     _pending: list[AIMessageChunk] = field(default_factory=list)
     _flush_handle: asyncio.TimerHandle | None = None
     _stream_key: tuple | None = None
-    _coalesced_events: dict[str, int] = field(default_factory=dict)
+    _coalesced_ui: dict[str, tuple[int, dict]] = field(default_factory=dict)
 
     def request_stop(self) -> None:
         self.stop_requested = True
@@ -275,24 +275,43 @@ class ActiveRun:
     def _elapsed_ms(self) -> int:
         return round((monotonic() - self._started) * 1000)
 
-    def publish(self, event: dict, *, coalesce_key: str | None = None) -> None:
+    def publish(self, event: dict) -> None:
         if event["event"] != "messages":
             self.flush_messages()
-        if coalesce_key is not None and coalesce_key in self._coalesced_events:
-            self.events_since_values[self._coalesced_events[coalesce_key]] = event
-        else:
-            if coalesce_key is not None:
-                self._coalesced_events[coalesce_key] = len(self.events_since_values)
-            self.events_since_values.append(event)
+        self.events_since_values.append(event)
         for queue in self.subscribers:
             queue.put_nowait(event)
+
+    def publish_ui(self, payload: dict) -> None:
+        """向实时订阅者发送增量事件，同时按 LangGraph ui_message_reducer 语义合并重连快照。"""
+        self.flush_messages()
+        live_event = sse_event("custom", payload)
+        ui_id = payload.get("id") if payload.get("type") == "ui" else None
+        if isinstance(ui_id, str):
+            existing = self._coalesced_ui.get(ui_id)
+            if existing is not None:
+                index, previous = existing
+                should_merge = isinstance(payload.get("metadata"), dict) and bool(payload["metadata"].get("merge"))
+                if should_merge and isinstance(previous.get("props"), dict) and isinstance(payload.get("props"), dict):
+                    merged = {**payload, "props": {**previous["props"], **payload["props"]}}
+                else:
+                    merged = dict(payload)
+                self._coalesced_ui[ui_id] = (index, merged)
+                self.events_since_values[index] = sse_event("custom", merged)
+            else:
+                self._coalesced_ui[ui_id] = (len(self.events_since_values), dict(payload))
+                self.events_since_values.append(live_event)
+        else:
+            self.events_since_values.append(live_event)
+        for queue in self.subscribers:
+            queue.put_nowait(live_event)
 
     def update_values(self, values: dict) -> None:
         self.flush_messages()
         self._stream_key = None
         self.latest_values = values
         self.events_since_values = []
-        self._coalesced_events = {}
+        self._coalesced_ui = {}
 
     def subscribe(self, *, catch_up: bool) -> asyncio.Queue:
         queue = asyncio.Queue()
@@ -574,13 +593,14 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
     @app.patch("/sessions/{session_id}")
     async def update_session(session_id: UUID, body: SessionUpdate):
         key = str(session_id)
-        if body.archived is not None:
-            async with state_locks.setdefault(key, asyncio.Lock()):
-                await require_session(session_id)
+        async with state_locks.setdefault(key, asyncio.Lock()):
+            await require_session(session_id)
+            if body.archived is not None:
                 require_idle(session_id)
-                return await app.state.storage.update(key, body.name, body.archived)
-        await require_session(session_id)
-        return await app.state.storage.update(key, body.name, body.archived)
+            updated = await app.state.storage.update(key, body.name, body.archived)
+        if updated is None:
+            raise HTTPException(404, "会话不存在")
+        return updated
 
     @app.delete("/sessions/{session_id}", status_code=204)
     async def delete_session(session_id: UUID):
@@ -719,9 +739,8 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                 events = heavy_rain_events(daily)
                 if events and station.station_type in DISPLACEMENT_STATION_TYPES:
                     now_naive = business_now().replace(tzinfo=None)
-                    pad_begin = datetime.combine(rain_start - timedelta(days=RESPONSE_WINDOW_DAYS), dt_time.min)
-                    pad_end = min(datetime.combine(rain_end + timedelta(days=RESPONSE_WINDOW_DAYS + 1), dt_time.min), now_naive)
-                    if (pad_end - pad_begin).days <= MAX_WINDOW_DAYS["daily"]:
+                    pad_begin, pad_end = padded_displacement_window(rain_start, rain_end, now_naive)
+                    if pad_end - pad_begin <= timedelta(days=MAX_WINDOW_DAYS["daily"]):
                         try:
                             daily_series = await data.displacement(
                                 station, pad_begin.strftime(TIME_FORMAT), pad_end.strftime(TIME_FORMAT), "daily",
@@ -962,8 +981,10 @@ def create_app(settings: Settings | None = None, agent_factory=None, platform_cl
                         message, metadata = data
                         control.publish_message(message, metadata)
                     elif mode == "custom":
-                        ui_id = data.get("id") if isinstance(data, dict) and data.get("type") == "ui" else None
-                        control.publish(sse_event("custom", data), coalesce_key=ui_id if isinstance(ui_id, str) else None)
+                        if isinstance(data, dict) and data.get("type") == "ui":
+                            control.publish_ui(data)
+                        else:
+                            control.publish(sse_event("custom", data))
                     else:
                         final_state = data
                         control.update_values(data)

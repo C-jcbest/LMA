@@ -23,7 +23,7 @@ async def investigate_station(station, now, factory, storage):
     notes = []
 
     async def _run_review():
-        async with monitoring_scope(client_factory=factory) as data:
+        async with monitoring_scope(session_id="inspection-review", client_factory=factory) as data:
             start = now - timedelta(days=730)
             series = await data.displacement(station, start.strftime(TIME_FORMAT), now.strftime(TIME_FORMAT), "daily")
             return await review_series(series)
@@ -46,6 +46,9 @@ async def investigate_station(station, now, factory, storage):
     else:
         review_out, history_out = await asyncio.gather(_run_review(), _load_history(), return_exceptions=True)
         rain = terrain = None
+    for outcome in (review_out, history_out, rain, terrain):
+        if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
+            raise outcome
 
     if isinstance(review_out, Exception):
         logger.warning("station review unavailable", exc_info=review_out)

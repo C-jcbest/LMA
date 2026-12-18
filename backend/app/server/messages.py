@@ -37,9 +37,13 @@ def project_message(message: BaseMessage) -> dict:
     kwargs = _pick(result.get("additional_kwargs", {}), _PUBLIC_ADDITIONAL_KWARGS)
     result["additional_kwargs"] = kwargs
     if isinstance(message, AIMessage) and kwargs.get("created_at"):
-        kwargs.setdefault("metadata", {})["answered_at"] = kwargs.pop("created_at")
+        metadata = kwargs.get("metadata") if isinstance(kwargs.get("metadata"), dict) else {}
+        kwargs["metadata"] = metadata
+        metadata["answered_at"] = kwargs.pop("created_at")
     if kwargs.get("lc_source"):
-        kwargs.setdefault("metadata", {})["lc_source"] = kwargs["lc_source"]
+        metadata = kwargs.get("metadata") if isinstance(kwargs.get("metadata"), dict) else {}
+        kwargs["metadata"] = metadata
+        metadata["lc_source"] = kwargs["lc_source"]
     return result
 
 
@@ -49,7 +53,8 @@ def project_state(values: dict) -> dict:
         if message["type"] != "ai":
             continue
         kwargs = message.setdefault("additional_kwargs", {})
-        metadata = kwargs.setdefault("metadata", {})
+        metadata = kwargs.get("metadata") if isinstance(kwargs.get("metadata"), dict) else {}
+        kwargs["metadata"] = metadata
         metadata["lma"] = {
             "context_usage": values.get("context_usage"),
         }

@@ -6,12 +6,10 @@
 """
 
 import asyncio
-from collections import OrderedDict
 import logging
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 import math
-import time
 
 import httpx
 from langchain_core.tools import tool
@@ -20,15 +18,22 @@ from app.agent.tool_protocol import ToolFailure, tool_result
 
 from app.agent.retry import is_transient_error
 from app.monitoring_data import MAX_WINDOW_DAYS, monitoring, station_coordinates
-from app.observations import AXIS_NAMES
+from app.observations import AXIS_NAMES, finite_number
 from app.open_meteo import (
     ARCHIVE_ENDPOINT,
     FORECAST_ENDPOINT,
     HTTP_TIMEOUT_SECONDS,
+    TtlLruCache,
     cache_daily_precipitation,
     shared_http_client,
 )
-from app.rainfall import HEAVY_RAIN_MM, RESPONSE_WINDOW_DAYS, heavy_rain_events, with_displacement_rates
+from app.rainfall import (
+    HEAVY_RAIN_MM,
+    heavy_rain_events,
+    main_displacement_axis,
+    padded_displacement_window,
+    with_displacement_rates,
+)
 from app.business_time import BUSINESS_TIMEZONE, BUSINESS_TZ, TIME_FORMAT, business_now
 
 
@@ -37,10 +42,7 @@ MAX_HOURLY_VALUES_FOR_MODEL = 168
 MAX_DAILY_VALUES_FOR_MODEL = 30
 _NOTABLE_RAIN_DAY_MM = 10.0
 _NOTABLE_RAIN_EPISODE_MM = 20.0
-_AXIS_LABELS = AXIS_NAMES
-_ARCHIVE_CACHE_TTL_SECONDS = 6 * 3600
-_ARCHIVE_CACHE_MAX_ENTRIES = 128
-_archive_cache: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
+_archive_cache: TtlLruCache[tuple, dict] = TtlLruCache(ttl_seconds=6 * 3600, max_entries=128)
 
 CURRENT_FIELDS = (
     "temperature_2m",
@@ -95,22 +97,18 @@ async def _fetch_json(endpoint: str, params: dict) -> dict:
             params.get("daily"),
         )
         cached = _archive_cache.get(cache_key)
-        if cached is not None and time.monotonic() - cached[0] < _ARCHIVE_CACHE_TTL_SECONDS:
-            _archive_cache.move_to_end(cache_key)
-            return cached[1]
+        if cached is not None:
+            return cached
     client = shared_http_client(timeout=HTTP_TIMEOUT_SECONDS)
     response = await client.get(endpoint, params=params)
     response.raise_for_status()
     payload = response.json()
     if cache_key is not None and isinstance(payload, dict) and payload:
-        _archive_cache[cache_key] = (time.monotonic(), payload)
-        _archive_cache.move_to_end(cache_key)
-        while len(_archive_cache) > _ARCHIVE_CACHE_MAX_ENTRIES:
-            _archive_cache.popitem(last=False)
+        _archive_cache.set(cache_key, payload)
         daily = payload.get("daily")
         if isinstance(daily, dict) and daily.get("time") and daily.get("precipitation_sum"):
             days = [
-                {"date": day, "value": value if isinstance(value, (int, float)) else None}
+                {"date": day, "value": finite_number(value)}
                 for day, value in zip(daily["time"], daily["precipitation_sum"])
             ]
             cache_daily_precipitation(
@@ -159,12 +157,12 @@ def _series(payload: dict, group: str, field: str) -> list:
 
 
 def _sum(values: list) -> float | None:
-    numeric = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    numeric = [number for value in values if (number := finite_number(value)) is not None]
     return round(sum(numeric), 3) if numeric else None
 
 
 def _max(values: list):
-    numeric = [v for v in values if isinstance(v, (int, float))]
+    numeric = [number for value in values if (number := finite_number(value)) is not None]
     return max(numeric) if numeric else None
 
 
@@ -172,9 +170,9 @@ def _max_daily_item(payload: dict, field: str):
     dates = _series(payload, "daily", "time")
     values = _series(payload, "daily", field)
     pairs = [
-        (str(dates[i]), float(v))
-        for i, v in enumerate(values)
-        if i < len(dates) and isinstance(v, (int, float))
+        (str(dates[i]), number)
+        for i, value in enumerate(values)
+        if i < len(dates) and (number := finite_number(value)) is not None
     ]
     if not pairs:
         return None
@@ -182,11 +180,19 @@ def _max_daily_item(payload: dict, field: str):
     return {"date": day, "value": round(value, 3)}
 
 
-def _select_daily(payload: dict, fields: tuple[str, ...]) -> dict:
+def _select_daily(payload: dict, fields: tuple[str, ...], *, from_date: str | None = None) -> dict:
     daily = payload.get("daily", {})
-    selected = {"time": daily.get("time", [])}
+    times = daily.get("time", [])
+    if from_date is None:
+        selected = {"time": times}
+        for field in fields:
+            selected[field] = daily.get(field, [])
+        return selected
+    keep = [index for index, day in enumerate(times) if str(day) >= from_date]
+    selected = {"time": [times[index] for index in keep]}
     for field in fields:
-        selected[field] = daily.get(field, [])
+        values = daily.get(field, [])
+        selected[field] = [values[index] for index in keep if index < len(values)]
     return selected
 
 
@@ -202,8 +208,9 @@ def _recent_precipitation(payload: dict, now: datetime) -> dict:
             dt = dt.replace(tzinfo=BUSINESS_TZ) if dt.tzinfo is None else dt.astimezone(BUSINESS_TZ)
         except (TypeError, ValueError):
             continue
-        if dt in expected and isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            samples[dt] = value
+        number = finite_number(value)
+        if dt in expected and number is not None:
+            samples[dt] = number
     return {
         "start_time": start.isoformat(),
         "end_time": end.isoformat(),
@@ -237,10 +244,9 @@ async def _fetch_station_daily_points(
 ) -> tuple[list[dict] | None, str | None]:
     """与天气请求并行取测点每日固定时刻位移，供强降雨前后速率和逐月对比使用。"""
     now = business_now().replace(tzinfo=None)
-    begin = datetime.combine(history_start - timedelta(days=RESPONSE_WINDOW_DAYS), datetime.min.time())
-    end = min(datetime.combine(history_end + timedelta(days=RESPONSE_WINDOW_DAYS + 1), datetime.min.time()), now)
-    if (end - begin).days > MAX_WINDOW_DAYS["daily"]:
-        return None, "历史期间过长，未计算降雨前后的位移速率；缩短到一年以内可得到"
+    begin, end = padded_displacement_window(history_start, history_end, now)
+    if end - begin > timedelta(days=MAX_WINDOW_DAYS["daily"]):
+        return None, "历史期间超出日序列查询上限，未计算降雨前后的位移速率"
     try:
         async with monitoring() as data:
             station = await data.resolve_station(station_uuid)
@@ -249,18 +255,6 @@ async def _fetch_station_daily_points(
     except Exception:
         logging.getLogger(__name__).warning("rain-response displacement fetch failed", exc_info=True)
         return None, "降雨响应对应的测点日位移暂未取得"
-
-
-def _main_displacement_axis(points: list[dict]) -> str | None:
-    best: tuple[str, float] | None = None
-    for axis in ("n", "e", "u"):
-        values = [float(point[axis]) for point in points if isinstance(point.get(axis), (int, float)) and math.isfinite(point[axis])]
-        if len(values) < 2:
-            continue
-        change = abs(values[-1] - values[0])
-        if best is None or change > best[1]:
-            best = (axis, change)
-    return best[0] if best else None
 
 
 def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | None:
@@ -275,13 +269,14 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
         valid_dates.add(date_str)
         month = date_str[:7]
         days_by_month[month] = days_by_month.get(month, 0) + 1
-        if type(day["value"]) in (int, float) and math.isfinite(day["value"]):
-            rain_by_month.setdefault(month, []).append(float(day["value"]))
+        rain_val = finite_number(day["value"])
+        if rain_val is not None:
+            rain_by_month.setdefault(month, []).append(rain_val)
     window_points = sorted(
         (point for point in points if str(point.get("time", ""))[:10] in valid_dates),
         key=lambda point: point["time"],
     )
-    axis = _main_displacement_axis(window_points)
+    axis = main_displacement_axis(window_points)
     if not axis:
         return None
     points_by_month: dict[str, list[dict]] = {}
@@ -291,13 +286,13 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
     for month in sorted(days_by_month):
         rain_values = rain_by_month.get(month, [])
         month_points = points_by_month.get(month, [])
-        axis_vals = [float(p[axis]) for p in month_points if isinstance(p.get(axis), (int, float)) and math.isfinite(p[axis])]
-        ne_vals = [
-            (float(p["n"]), float(p["e"]))
-            for p in month_points
-            if isinstance(p.get("n"), (int, float)) and math.isfinite(p["n"])
-            and isinstance(p.get("e"), (int, float)) and math.isfinite(p["e"])
-        ]
+        axis_vals = [val for p in month_points if (val := finite_number(p.get(axis))) is not None]
+        ne_vals = []
+        for point in month_points:
+            n_val = finite_number(point.get("n"))
+            e_val = finite_number(point.get("e"))
+            if n_val is not None and e_val is not None:
+                ne_vals.append((n_val, e_val))
         row: dict = {
             "month": month,
             "days": days_by_month[month],
@@ -313,7 +308,7 @@ def _monthly_rain_displacement(days: list[dict], points: list[dict]) -> dict | N
             de = (ne_vals[-1][1] - ne_vals[0][1]) * 1000
             row["horizontal_vector_mm"] = round(math.hypot(dn, de), 2)
         months.append(row)
-    return {"axis": axis, "axis_name": _AXIS_LABELS[axis], "months": months} if months else None
+    return {"axis": axis, "axis_name": AXIS_NAMES[axis], "months": months} if months else None
 
 
 def _build_rain_response(
@@ -325,7 +320,7 @@ def _build_rain_response(
     window_end: date | None = None,
 ) -> dict:
     days = [
-        {"date": day, "value": value if isinstance(value, (int, float)) else None}
+        {"date": day, "value": finite_number(value)}
         for day, value in zip(daily.get("time", []), daily.get("precipitation_sum") or [])
     ]
     heavy = heavy_rain_events(days)
@@ -364,9 +359,9 @@ def _summarize_daily_for_model(daily: dict) -> dict:
     snow = daily.get("snowfall_sum") or []
     rows = []
     for index, day in enumerate(dates):
-        value = rain[index] if index < len(rain) else None
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            rows.append((index, str(day), float(value)))
+        value = finite_number(rain[index]) if index < len(rain) else None
+        if value is not None:
+            rows.append((index, str(day), value))
     notable = [row for row in rows if row[2] >= 10.0]
     if not notable:
         notable = sorted((row for row in rows if row[2] > 0), key=lambda item: item[2], reverse=True)[:8]
@@ -376,12 +371,12 @@ def _summarize_daily_for_model(daily: dict) -> dict:
     items = []
     for index, day, value in notable:
         entry: dict = {"date": day, "precipitation_sum": round(value, 2)}
-        if index < len(tmax) and isinstance(tmax[index], (int, float)):
-            entry["temperature_2m_max"] = round(float(tmax[index]), 1)
-        if index < len(tmin) and isinstance(tmin[index], (int, float)):
-            entry["temperature_2m_min"] = round(float(tmin[index]), 1)
-        if index < len(snow) and isinstance(snow[index], (int, float)) and snow[index] > 0:
-            entry["snowfall_sum"] = round(float(snow[index]), 2)
+        if index < len(tmax) and (tmax_val := finite_number(tmax[index])) is not None:
+            entry["temperature_2m_max"] = round(tmax_val, 1)
+        if index < len(tmin) and (tmin_val := finite_number(tmin[index])) is not None:
+            entry["temperature_2m_min"] = round(tmin_val, 1)
+        if index < len(snow) and (snow_val := finite_number(snow[index])) is not None and snow_val > 0:
+            entry["snowfall_sum"] = round(snow_val, 2)
         items.append(entry)
     return {
         "days_count": len(dates),
@@ -502,7 +497,12 @@ async def query_weather(
     history_series = {"daily": _select_daily(history, HISTORY_DAILY_FIELDS)}
     if hourly:
         history_series["hourly"] = _select_hourly_precipitation(history)
-    forecast_series = {"daily": _select_daily(forecast, FORECAST_DAILY_FIELDS)} if forecast_days > 0 and forecast else None
+    # forecast 接口因最近 24 小时降水携带 past_days=1，预报逐日与汇总需剔除昨天。
+    forecast_series = (
+        {"daily": _select_daily(forecast, FORECAST_DAILY_FIELDS, from_date=today.isoformat())}
+        if forecast_days > 0 and forecast
+        else None
+    )
 
     rain_summary = {
         "history_total_precipitation": _sum(_series(history, "daily", "precipitation_sum")),
@@ -519,13 +519,13 @@ async def query_weather(
     }
     if forecast_series is not None:
         rain_summary.update(
-            forecast_total_precipitation=_sum(_series(forecast, "daily", "precipitation_sum")),
-            forecast_max_daily_precipitation=_max_daily_item(forecast, "precipitation_sum"),
-            forecast_max_precipitation_probability=_max(_series(forecast, "daily", "precipitation_probability_max")),
+            forecast_total_precipitation=_sum(_series(forecast_series, "daily", "precipitation_sum")),
+            forecast_max_daily_precipitation=_max_daily_item(forecast_series, "precipitation_sum"),
+            forecast_max_precipitation_probability=_max(_series(forecast_series, "daily", "precipitation_probability_max")),
         )
         wind_summary.update(
-            forecast_max_wind_speed=_max(_series(forecast, "daily", "wind_speed_10m_max")),
-            forecast_max_wind_gust=_max(_series(forecast, "daily", "wind_gusts_10m_max")),
+            forecast_max_wind_speed=_max(_series(forecast_series, "daily", "wind_speed_10m_max")),
+            forecast_max_wind_gust=_max(_series(forecast_series, "daily", "wind_gusts_10m_max")),
         )
 
     data = {

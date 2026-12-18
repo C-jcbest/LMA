@@ -6,7 +6,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from langchain.tools import ToolRuntime, tool

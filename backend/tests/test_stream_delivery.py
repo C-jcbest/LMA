@@ -184,15 +184,47 @@ class StreamDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(usage)
         self.assertIsNone(usage["cache_read_tokens"])
 
-    async def test_publish_coalesces_custom_ui_events_by_component_id(self):
+    async def test_publish_ui_merges_incremental_props_for_catch_up_subscribers(self):
         run = ActiveRun(id="run-coalesce")
         live = run.subscribe(catch_up=False)
-        run.publish(sse_event("custom", {"type": "ui", "id": "row-1", "props": {"step": 1}}), coalesce_key="row-1")
-        run.publish(sse_event("custom", {"type": "ui", "id": "row-1", "props": {"step": 2}}), coalesce_key="row-1")
+        run.publish_ui({
+            "type": "ui", "id": "row-1", "name": "station_row",
+            "props": {"station_uuid": "s1", "station_name": "K1-01", "status": "pending"},
+            "metadata": {"merge": True},
+        })
+        run.publish_ui({
+            "type": "ui", "id": "row-1", "name": "station_row",
+            "props": {"status": "screened", "screening": "建议调查"},
+            "metadata": {"merge": True},
+        })
+        run.publish_ui({
+            "type": "ui", "id": "row-1", "name": "station_row",
+            "props": {"vision": {"status": "done", "shape": "缓慢同向"}},
+            "metadata": {"merge": True},
+        })
         self.assertEqual(len(run.events_since_values), 1)
-        self.assertIn('"step":2', run.events_since_values[0]["data"])
-        # 实时订阅者仍依次收到两条实时更新（metadata + 2 条 custom）。
-        self.assertEqual(live.qsize(), 3)
+        merged_payload = json.loads(run.events_since_values[0]["data"])
+        self.assertEqual(merged_payload["props"], {
+            "station_uuid": "s1",
+            "station_name": "K1-01",
+            "status": "screened",
+            "screening": "建议调查",
+            "vision": {"status": "done", "shape": "缓慢同向"},
+        })
+        # 实时订阅者仍依次收到三条增量事件（metadata + 3 条 custom）。
+        self.assertEqual(live.qsize(), 4)
         rejoined = run.subscribe(catch_up=True)
-        # 重连订阅者只收到 metadata + 合并后的最新一条。
+        # 重连订阅者只收到 metadata + 合并后的完整快照，不丢失早期字段。
         self.assertEqual(rejoined.qsize(), 2)
+        await rejoined.get()
+        caught_up = json.loads((await rejoined.get())["data"])
+        self.assertEqual(caught_up["props"]["station_name"], "K1-01")
+        self.assertEqual(caught_up["props"]["vision"]["shape"], "缓慢同向")
+
+        # 非 merge 事件整体替换 props，不残留旧字段。
+        run.publish_ui({
+            "type": "ui", "id": "row-1", "name": "station_row",
+            "props": {"status": "reset"},
+        })
+        replaced = json.loads(run.events_since_values[0]["data"])
+        self.assertEqual(replaced["props"], {"status": "reset"})

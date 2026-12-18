@@ -166,7 +166,7 @@ def observation_quality(
     missing = [time for time in expected if time not in by_time or all(getattr(by_time[time], axis) is None for axis in AXES)]
     missing_set = set(missing)
     # 同一时刻只计一次。日历外的记录可提示核查，但不能从应采数中扣除。
-    excluded = missing_set.intersection(excluded_times)
+    excluded = missing_set.intersection(excluded_times or ())
     gaps = []
     index = 0
     while index < len(expected):

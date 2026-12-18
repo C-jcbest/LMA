@@ -113,11 +113,13 @@ async def get_displacement(
             if item.group_uuid == station.group_uuid and item.station_uuid != station.station_uuid
         ]
         others = []
+        seen_peers: set[str] = {station.station_uuid}
         skipped_peers: dict[str, tuple[str, str]] = {}
         for identifier in dict.fromkeys(compare_stations or []):
             other = await data.resolve_station(identifier)
-            if other.station_uuid == station.station_uuid:
+            if other.station_uuid in seen_peers:
                 continue
+            seen_peers.add(other.station_uuid)
             if other.station_type not in DISPLACEMENT_STATION_TYPES:
                 skipped_peers[other.station_uuid] = (other.station_name, "非移动站，无形变序列")
                 continue
@@ -127,7 +129,10 @@ async def get_displacement(
             *(data.displacement(item, begin_time, end_time, sampling, sample_times) for item in [station, *others]),
             return_exceptions=True,
         )
-        if isinstance(series, BaseException):
+        for outcome in (series, *outcomes):
+            if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
+                raise outcome
+        if isinstance(series, Exception):
             raise series
 
     features = window_features(series.observations, station, begin_time, end_time, series.cadence_hours)
@@ -179,7 +184,6 @@ def _station_comparison(
         names[other.station_uuid] = other.station_name
         if isinstance(outcome, BaseException):
             failures[other.station_uuid] = "未取得可用数据"
-            observations[other.station_uuid] = []
         else:
             observations[other.station_uuid] = outcome.observations
     return {

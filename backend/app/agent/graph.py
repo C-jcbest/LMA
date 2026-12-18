@@ -135,9 +135,7 @@ class LmaMiddleware(AgentMiddleware):
             index -= 1
         if not latest_results or any(message.status == "error" for message in latest_results):
             return None
-        recorded = any(message.name == CONCLUSIONS_TOOL_NAME for message in latest_results)
-        only_conclusions = all(message.name == CONCLUSIONS_TOOL_NAME for message in latest_results)
-        if recorded and only_conclusions and index >= 0 and messages[index].text.strip():
+        if all(message.name == CONCLUSIONS_TOOL_NAME for message in latest_results) and index >= 0 and messages[index].text.strip():
             return {"jump_to": "end"}
         return None
 

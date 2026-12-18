@@ -318,18 +318,28 @@ def screen_station(
     recent_points: Sequence[GnssDataPoint],
     reference: dict[str, float | None],
     now: datetime,
+    *,
+    long_duplicates: int | None = None,
+    recent_duplicates: int | None = None,
+    long_excluded_times: set[str] | None = None,
+    recent_excluded_times: set[str] | None = None,
+    already_normalized: bool = False,
 ) -> ScreeningResult:
     """long_points 为每日固定时刻序列，recent_points 为近期小时序列。"""
-    long_points, long_duplicates = _window_points(long_points, now - timedelta(days=LONG_WINDOW_DAYS), now)
-    recent_points, recent_duplicates = _window_points(recent_points, now - timedelta(days=RECENT_WINDOW_DAYS), now)
+    if already_normalized:
+        long_duplicates = long_duplicates or 0
+        recent_duplicates = recent_duplicates or 0
+    else:
+        long_points, long_duplicates = _window_points(long_points, now - timedelta(days=LONG_WINDOW_DAYS), now)
+        recent_points, recent_duplicates = _window_points(recent_points, now - timedelta(days=RECENT_WINDOW_DAYS), now)
     series = {axis: _axis_series(long_points, axis) for axis in _AXIS_NAMES}
     long_quality = observation_quality(
         long_points, (now - timedelta(days=LONG_WINDOW_DAYS)).strftime(TIME_FORMAT),
-        now.strftime(TIME_FORMAT), sample_times=["15:00"],
+        now.strftime(TIME_FORMAT), sample_times=["15:00"], excluded_times=long_excluded_times or (),
     )
     recent_quality = observation_quality(
         recent_points, (now - timedelta(days=RECENT_WINDOW_DAYS)).strftime(TIME_FORMAT),
-        now.strftime(TIME_FORMAT),
+        now.strftime(TIME_FORMAT), excluded_times=recent_excluded_times or (),
     )
     valid_days = min(axis['valid'] for axis in long_quality['axes'].values())
     completeness = round(valid_days / max(long_quality['expected'], 1), 2)

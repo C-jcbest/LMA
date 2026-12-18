@@ -77,5 +77,65 @@ class DisplacementRatesTest(unittest.TestCase):
         self.assertEqual(rated[0].axis_name, "北向")
 
 
+class WeatherForecastAndPeerComparisonTest(unittest.TestCase):
+    def test_select_daily_excludes_past_days_from_forecast_summary(self):
+        from app.agent.weather import FORECAST_DAILY_FIELDS, _max, _max_daily_item, _select_daily, _sum
+
+        raw_forecast = {
+            "daily": {
+                "time": ["2026-10-09", "2026-10-10", "2026-10-11"],
+                "precipitation_sum": [80.0, 2.0, 3.0],
+                "precipitation_hours": [10, 1, 2],
+                "precipitation_probability_max": [100, 30, 40],
+                "wind_speed_10m_max": [60.0, 12.0, 15.0],
+                "wind_gusts_10m_max": [90.0, 20.0, 25.0],
+            }
+        }
+        filtered = {"daily": _select_daily(raw_forecast, FORECAST_DAILY_FIELDS, from_date="2026-10-10")}
+        self.assertEqual(filtered["daily"]["time"], ["2026-10-10", "2026-10-11"])
+        self.assertEqual(_sum(filtered["daily"]["precipitation_sum"]), 5.0)
+        self.assertEqual(_max_daily_item(filtered, "precipitation_sum"), {"date": "2026-10-11", "value": 3.0})
+        self.assertEqual(_max(filtered["daily"]["wind_speed_10m_max"]), 15.0)
+
+    def test_failed_peer_does_not_wipe_common_period_for_healthy_peers(self):
+        from app.agent.tools import _station_comparison
+        from app.beidou.schemas import Station
+        from app.monitoring_data import DisplacementSeries
+        from app.observations import Observation
+
+        def make_station(uid: str, name: str) -> Station:
+            return Station(
+                StationUUID=uid, StationName=name, StationGroupUUID="g1", StationGroupName="K1",
+                StationType=1, StationStatus=1,
+            )
+
+        def make_obs(vals: list[float]) -> list[Observation]:
+            return [
+                Observation(data_time=f"2026-10-0{i + 1} 15:00:00", n=v, e=0.0, u=0.0)
+                for i, v in enumerate(vals)
+            ]
+
+        main = make_station("s1", "K1-01")
+        healthy_peer = make_station("s2", "K1-02")
+        failed_peer = make_station("s3", "K1-03")
+        main_series = DisplacementSeries(
+            station=main, begin_time="2026-10-01 00:00:00", end_time="2026-10-03 23:59:59",
+            sampling="daily", sample_times=["15:00"], observations=make_obs([0.0, 0.002, 0.004]),
+            quality={}, acquired_at="2026-10-04T00:00:00+08:00",
+        )
+        peer_series = DisplacementSeries(
+            station=healthy_peer, begin_time="2026-10-01 00:00:00", end_time="2026-10-03 23:59:59",
+            sampling="daily", sample_times=["15:00"], observations=make_obs([0.0, 0.001, 0.001]),
+            quality={}, acquired_at="2026-10-04T00:00:00+08:00",
+        )
+
+        comp = _station_comparison(main_series, [healthy_peer, failed_peer], [peer_series, RuntimeError("upstream down")])
+        self.assertIn("s3", comp["failures"])
+        self.assertEqual(comp["common_period"]["n"]["s1"]["count"], 3)
+        self.assertEqual(comp["common_period"]["n"]["s2"]["count"], 3)
+        self.assertAlmostEqual(comp["common_period"]["n"]["s1"]["net_change_mm"], 4.0)
+        self.assertNotIn("s3", comp["common_period"]["n"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -105,7 +105,9 @@ def tool_result(
         envelope["limitations"] = limitations
     if observed_at is not None:
         envelope["observedAt"] = observed_at
-    return json.dumps(facts, ensure_ascii=False, separators=(",", ":")), validate_artifact_envelope(envelope)
+    validated = validate_artifact_envelope(envelope)
+    content_payload = validated["data"] if display is None else facts
+    return json.dumps(content_payload, ensure_ascii=False, separators=(",", ":")), validated
 
 
 def describe_validation_error(error) -> str:

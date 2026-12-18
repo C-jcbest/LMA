@@ -19,13 +19,14 @@ METRIC_NAMES = {
 _FOLLOWUP_POINTS = 5
 
 
-def _candidate_events(moments, mm, adjacent):
+def _candidate_events(moments, mm, adjacent_sorted):
     """候选跳变只给数值事实；是否保持、回落或继续变化由模型结合上下文判断。"""
-    steps = [mm[index + 1] - mm[index] for index in sorted(adjacent)]
+    adjacent = set(adjacent_sorted)
+    steps = [mm[index + 1] - mm[index] for index in adjacent_sorted]
     center = median(steps)
     noise = 1.4826 * median(abs(step - center) for step in steps)
     threshold = max(6 * noise, 3 * median(abs(step) for step in steps), 1e-6)
-    candidates = [index for index in sorted(adjacent) if abs(mm[index + 1] - mm[index]) > threshold]
+    candidates = [index for index in adjacent_sorted if abs(mm[index + 1] - mm[index]) > threshold]
     candidate_indices = set(candidates)
     gaps = [index for index in range(len(mm) - 1) if index not in adjacent]
     events = []
@@ -141,7 +142,7 @@ def _axis_features_from_valid(valid, *, duplicate_timestamps=0, base=None, caden
         result['max_step_time'] = moments[index + 1].strftime(TIME_FORMAT)
     if not include_events:
         return result
-    events = _candidate_events(moments, mm, set(adjacent_list))
+    events = _candidate_events(moments, mm, adjacent_list)
     result['event_count'] = len(events)
     if events:
         result['event_summary'] = _event_summary(events, cadence_hours)

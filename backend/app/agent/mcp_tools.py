@@ -35,7 +35,8 @@ def sensor_tool(url, name, description, schema):
         if not isinstance(raw, dict) or not isinstance(raw.get("observed_at"), str):
             raise ToolFailure("传感器的时间、读数或单位无效。")
         try:
-            content, envelope = tool_result(raw, kind="sensor_reading", observed_at=raw["observed_at"])
+            content, envelope = tool_result(raw, kind="sensor_reading")
+            envelope["observedAt"] = envelope["data"]["observed_at"]
         except ValueError as exc:
             raise ToolFailure("传感器的时间、读数或单位无效。") from exc
         return content, envelope

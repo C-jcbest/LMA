@@ -93,7 +93,7 @@ def build_platform_client() -> BeidouClient:
         return BeidouClient(base_url=key[0], username=key[1], password=key[2])
     bucket = _shared_clients.setdefault(loop, {})
     client = bucket.get(key)
-    if client is None or client._client.is_closed:
+    if client is None or client.is_closed:
         client = BeidouClient(base_url=key[0], username=key[1], password=key[2])
         bucket[key] = client
     return _BorrowedBeidouClient(client)  # type: ignore[return-value]
@@ -277,7 +277,6 @@ class MonitoringData:
         self._client_factory = client_factory
         self._client: BeidouClient | None = None
         self._stations: list[Station] | None = None
-        self._station_lock = asyncio.Lock()
         self._limiter = asyncio.Semaphore(_UPSTREAM_CONCURRENCY)
 
     async def aclose(self):

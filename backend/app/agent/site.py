@@ -5,10 +5,8 @@
 """
 
 import asyncio
-from collections import OrderedDict
 import math
 import logging
-import time
 from typing import Any
 
 import httpx
@@ -19,14 +17,12 @@ from app.agent.tool_protocol import ToolFailure, tool_error_result, tool_result
 
 from app.monitoring_data import monitoring, station_summary
 from app.business_time import business_now
-from app.open_meteo import shared_http_client
+from app.open_meteo import TtlLruCache, shared_http_client
 
 ELEVATION_ENDPOINT = "https://api.open-meteo.com/v1/elevation"
 GEOLOGY_ENDPOINT = "https://macrostrat.org/api/v2/geologic_units/map"
 REQUEST_TIMEOUT_SECONDS = 20.0
-_SITE_CACHE_TTL_SECONDS = 24 * 3600
-_SITE_CACHE_MAX_ENTRIES = 256
-_site_cache: OrderedDict[tuple, tuple[float, dict[str, Any]]] = OrderedDict()
+_site_cache: TtlLruCache[tuple, dict[str, Any]] = TtlLruCache(ttl_seconds=24 * 3600, max_entries=256)
 
 
 def _offset_coordinate(latitude: float, longitude: float, east_m: float, north_m: float) -> tuple[float, float]:
@@ -84,19 +80,15 @@ def _terrain_metrics(elevations: list[Any], index: dict[str, int]) -> dict[str, 
 async def _fetch_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
     cache_key = (url, tuple(sorted((str(k), str(v)) for k, v in params.items())))
     cached = _site_cache.get(cache_key)
-    if cached is not None and time.monotonic() - cached[0] < _SITE_CACHE_TTL_SECONDS:
-        _site_cache.move_to_end(cache_key)
-        return cached[1]
+    if cached is not None:
+        return cached
     client = shared_http_client(timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False)
     response = await client.get(url, params=params)
     response.raise_for_status()
     payload = response.json()
     result = payload if isinstance(payload, dict) else {}
     if result:
-        _site_cache[cache_key] = (time.monotonic(), result)
-        _site_cache.move_to_end(cache_key)
-        while len(_site_cache) > _SITE_CACHE_MAX_ENTRIES:
-            _site_cache.popitem(last=False)
+        _site_cache.set(cache_key, result)
     return result
 
 

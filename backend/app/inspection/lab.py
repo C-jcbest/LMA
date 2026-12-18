@@ -32,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 _UPSTREAM_CONCURRENCY = 4
 _VISION_CONCURRENCY = 2
-_AXIS_LABELS = AXIS_NAMES
 
 SUMMARY_COMPONENT = "inspection_summary"
 ROW_COMPONENT = "station_row"
@@ -74,7 +73,7 @@ def _largest_change(result: ScreeningResult) -> dict | None:
     if not candidates:
         return None
     axis, value = max(candidates, key=lambda item: abs(item[1]))
-    return {"axis": _AXIS_LABELS.get(axis, axis), "millimeters": value, "window_days": 90}
+    return {"axis": AXIS_NAMES.get(axis, axis), "millimeters": value, "window_days": 90}
 
 
 def _row_findings(result: ScreeningResult) -> dict:
@@ -84,7 +83,7 @@ def _row_findings(result: ScreeningResult) -> dict:
         return {"triggers": [], "quality": [{"text": reason} for reason in result.reasons]}
     return {
         "triggers": [
-            {"kind": finding.kind, "axis": _AXIS_LABELS.get(finding.axis or "", None), "window": finding.window,
+            {"kind": finding.kind, "axis": AXIS_NAMES.get(finding.axis or "", None), "window": finding.window,
              "value_mm": finding.value_mm, "days": finding.days, "text": finding.text}
             for finding in triggers
         ],
@@ -197,12 +196,19 @@ def build_lab_graph(platform_client_factory: Callable[[], BeidouClient], checkpo
 
         if stations:
             push_summary(stage="review")
-            await asyncio.gather(*(investigate(station) for station in stations))
+            try:
+                await asyncio.gather(*(investigate(station) for station in stations))
+            except asyncio.CancelledError:
+                push_summary(status="cancelled", elapsed_seconds=round(time.monotonic() - started))
+                raise
 
         if storage is not None and stations:
             try:
                 screened_pairs = [(station, results[station.station_uuid]) for station in stations if station.station_uuid in results]
                 await storage.upsert_scoped_inspection_results(screened_pairs, scope.get("kind") or "all")
+            except asyncio.CancelledError:
+                push_summary(status="cancelled", elapsed_seconds=round(time.monotonic() - started))
+                raise
             except Exception:
                 logger.exception("failed to persist scoped inspection into today table")
                 push_summary(status="unsaved")

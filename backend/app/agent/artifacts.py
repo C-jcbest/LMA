@@ -366,28 +366,6 @@ class NavrData(ArtifactModel):
     limitations: list[str]
 
 
-ARTIFACT_DATA_MODELS: dict[str, type[ArtifactModel]] = {
-    "sensor_reading": SensorReading,
-    "inspection_brief": InspectionBrief,
-    "navr_review": NavrData,
-    "acquisition_failure": AcquisitionFailureArtifactData,
-    "conclusions": ConclusionsArtifactData,
-    "computation": ComputationArtifactData,
-    "station_list": StationListArtifactData,
-    "gnss_series": GnssArtifactData,
-    "weather": WeatherArtifactData,
-    "site_environment": SiteEnvironmentArtifactData,
-}
-
-
-def validate_artifact_data(kind: str, data: dict) -> dict:
-    """按 kind 校验并规范化客户端数据；未知 kind 不允许静默通过。"""
-    model = ARTIFACT_DATA_MODELS.get(kind)
-    if model is None:
-        raise ValueError(f"unsupported tool artifact kind: {kind}")
-    return model.model_validate(data).model_dump(mode="json", by_alias=True)
-
-
 class ArtifactEnvelopeBase(ArtifactModel):
     version: Literal[1]
     status: Literal["success", "partial", "error"]
