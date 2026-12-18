@@ -456,21 +456,29 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
         )}
         <ThreadListLoadError />
         <div className="view-transition-page min-h-0 flex-1 overflow-hidden">
-          <Suspense fallback={null}>
-            {(page === 'home' || page === 'lab') && <TodayPage initialScopedOpen={page === 'lab'} />}
-            {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
-            {(visitedStations || page === 'stations') && (
-              <div className="h-full" hidden={page !== 'stations'}>
+          {(page === 'home' || page === 'lab') && (
+            <Suspense fallback={null}>
+              <TodayPage initialScopedOpen={page === 'lab'} />
+            </Suspense>
+          )}
+          {page === 'conversation' && <Thread autoFocus={isDesktop} welcome={<NewInvestigation />} />}
+          {(visitedStations || page === 'stations') && (
+            <div className="h-full" hidden={page !== 'stations'}>
+              <Suspense fallback={null}>
                 <StationsPage active={page === 'stations'} />
-              </div>
-            )}
-            {(visitedRecords || page === 'records') && (
-              <React.Activity mode={page === 'records' ? 'visible' : 'hidden'}>
+              </Suspense>
+            </div>
+          )}
+          {(visitedRecords || page === 'records') && (
+            <React.Activity mode={page === 'records' ? 'visible' : 'hidden'}>
+              <Suspense fallback={null}>
                 <RecordsPage />
-              </React.Activity>
-            )}
-            {[...mountedStations].map((id) => (
-              <div key={id} className="h-full" hidden={id !== visibleStation}>
+              </Suspense>
+            </React.Activity>
+          )}
+          {[...mountedStations].map((id) => (
+            <div key={id} className="h-full" hidden={id !== visibleStation}>
+              <Suspense fallback={null}>
                 <StationPage stationUuid={id} active={id === visibleStation} onRunningChange={(running) => {
                   setRunningStations((current) => {
                     const next = new Set(current);
@@ -482,9 +490,9 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({ onOpenSettings, onLogout }
                     return next;
                   });
                 }} />
-              </div>
-            ))}
-          </Suspense>
+              </Suspense>
+            </div>
+          ))}
         </div>
       </main>
 
