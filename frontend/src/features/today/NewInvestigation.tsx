@@ -6,7 +6,6 @@ import { useLmaClient } from '@/app/providers/LmaClientContext';
 import { EASE_IN, EASE_OUT } from '@/components/ui/motion-primitives';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useStationInspector } from '@/features/monitoring/StationInspectorContext';
 import { useConversationLoading } from '@/app/providers/AssistantProvider';
 
 export function NewInvestigation() {
@@ -34,7 +33,7 @@ function parseSuggestion(text: string): { headline: string; meta?: string } {
 function InvestigationWelcome() {
   const client = useLmaClient();
   const aui = useAui();
-  const { composerInputRef } = useStationInspector();
+  const isRunning = useAuiState((state) => state.thread.isRunning);
   const hasDraft = useAuiState((state) => state.composer.text.trim().length > 0);
   const stationsQuery = useQuery({
     queryKey: ['stations'],
@@ -90,12 +89,19 @@ function InvestigationWelcome() {
                 <Button key={question} variant="ghost" asChild>
                   <motion.button
                     type="button"
+                    disabled={isRunning}
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0, transition: { ...EASE_OUT, delay: index * 0.035 } }}
                     className="group h-auto min-h-11 w-full justify-between gap-4 rounded-lg border border-transparent px-3 py-2.5 text-left leading-6 font-normal whitespace-normal text-foreground/85 hover:border-border hover:bg-card"
                     onClick={() => {
-                      aui.composer().setText(question);
-                      composerInputRef.current?.focus();
+                      const thread = aui.thread();
+                      if (thread.getState().isRunning) {
+                        return;
+                      }
+                      thread.append({
+                        role: 'user',
+                        content: [{ type: 'text', text: question }],
+                      });
                     }}
                   >
                     <span className="min-w-0">

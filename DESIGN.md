@@ -225,7 +225,7 @@ components:
 - **Focus:** 边框变为焦点环色并加 `ring-2 ring-ring/30` 的柔和光晕。
 - **Error / Disabled:** `aria-invalid` 时边框为错误色；禁用 50% 透明。
 - 搜索用 [SearchInput](frontend/src/components/search-input.tsx)，清空后焦点留在输入框。密码显隐与搜索使用同一套 [InputGroup](frontend/src/components/ui/input-group.tsx)。
-- 调查输入框由 assistant-ui 管理草稿和发送动作。追问对象与文字分行展示，推荐问题只填入输入框，已有草稿时在末尾另起一行。
+- 调查输入框由 assistant-ui 管理草稿和发送动作。追问对象与文字分行展示，点击推荐问题或后续追问直接发送。
 
 ### Navigation
 

@@ -10,6 +10,7 @@ import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { StationInspectorProvider } from '@/features/monitoring/StationInspectorContext';
+import { NewInvestigation } from '@/features/today/NewInvestigation';
 import { SessionUndoProvider, useSessionUndo } from '@/features/records/SessionUndo';
 import { InspectionProvider } from '@/features/inspection/InspectionContext';
 import { MapLayerControl } from '@/features/monitoring/MapLayerControl';
@@ -159,7 +160,8 @@ describe('UI 体验与动效约束回归测试', () => {
     expect(screen.queryByRole('region', { name: '唯一分组位置概览' })).not.toBeInTheDocument();
   });
 
-  it('回答下方的推荐追问点击后填入对话主输入框，而非消息编辑框', async () => {
+  it('回答下方的推荐追问点击后直接发送，而非写入消息编辑框', async () => {
+    const onNew = vi.fn().mockResolvedValue(undefined);
     const messages: ThreadMessageLike[] = [
       { id: 'u1', role: 'user', content: [{ type: 'text', text: 'SCWM-04 近期变化如何？' }] },
       {
@@ -204,7 +206,7 @@ describe('UI 体验与动效约束回归测试', () => {
       const runtime = useExternalStoreRuntime({
         messages,
         convertMessage: (m) => m,
-        onNew: async () => {},
+        onNew,
       });
       return (
         <ThemeProvider>
@@ -224,7 +226,49 @@ describe('UI 体验与动效约束回归测试', () => {
     render(<FollowUpHarness />);
     const suggestion = await screen.findByRole('button', { name: '核查 SCWM-04 降雨与地形坡向' });
     fireEvent.click(suggestion);
-    const input = screen.getByRole('textbox', { name: '输入监测问题' });
-    expect(input).toHaveValue('结合同期降雨和场地地形坡向，分析 SCWM-04 位移变化的可能成因。');
+    await vi.waitFor(() => {
+      expect(onNew).toHaveBeenCalledTimes(1);
+    });
+    expect(onNew.mock.calls[0]?.[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: '结合同期降雨和场地地形坡向，分析 SCWM-04 位移变化的可能成因。' }],
+    });
+  });
+
+  it('新调查欢迎页的推荐问题点击后直接发送', async () => {
+    const onNew = vi.fn().mockResolvedValue(undefined);
+    const client = {
+      listStations: vi.fn().mockResolvedValue([]),
+      suggestQuestions: vi.fn().mockResolvedValue(['查看 SCWM-04 近期变化']),
+    } as unknown as LmaClient;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    function WelcomeHarness() {
+      const runtime = useExternalStoreRuntime({
+        messages: [],
+        convertMessage: (m) => m,
+        onNew,
+      });
+      return (
+        <QueryClientProvider client={queryClient}>
+          <LmaClientContext.Provider value={client}>
+            <AssistantRuntimeProvider runtime={runtime}>
+              <NewInvestigation />
+            </AssistantRuntimeProvider>
+          </LmaClientContext.Provider>
+        </QueryClientProvider>
+      );
+    }
+
+    render(<WelcomeHarness />);
+    const question = await screen.findByRole('button', { name: '查看 SCWM-04 近期变化' });
+    fireEvent.click(question);
+    await vi.waitFor(() => {
+      expect(onNew).toHaveBeenCalledTimes(1);
+    });
+    expect(onNew.mock.calls[0]?.[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: '查看 SCWM-04 近期变化' }],
+    });
   });
 });

@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { ComparePicker } from './ComparePicker';
-import { askTargetsOfRunConfig, setAskTargets, type AskTarget } from '@/features/monitoring/ask-targets';
+import { askTargetsOfRunConfig, clearAskTargets, setAskTargets, type AskTarget } from '@/features/monitoring/ask-targets';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Segmented } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -421,16 +421,31 @@ function StationWindowContext({ data, comparison, enabled }: {
 
 function StationAsk({ comparing }: { comparing: boolean }) {
   const aui = useAui();
-  const { composerInputRef } = useStationInspector();
+  const isRunning = useAuiState((s) => s.thread.isRunning);
   const hasDraft = useAuiState((s) => s.composer.text.trim().length > 0);
   if (hasDraft) return null;
   const question = comparing ? '这些测点在所选时段的变化是否同步？' : '这段时间的位移有什么变化？';
   return (
     <div className="aui-thread-welcome-root py-5">
-      <Button variant="outline" className="rounded-full font-normal" onClick={() => {
-        aui.composer().setText(question);
-        composerInputRef.current?.focus();
-      }}>{question}</Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={isRunning}
+        className="rounded-full font-normal"
+        onClick={() => {
+          const thread = aui.thread();
+          if (thread.getState().isRunning) return;
+          const runConfig = thread.composer().getState().runConfig;
+          thread.append({
+            role: 'user',
+            content: [{ type: 'text', text: question }],
+            runConfig,
+          });
+          clearAskTargets(aui);
+        }}
+      >
+        {question}
+      </Button>
     </div>
   );
 }
